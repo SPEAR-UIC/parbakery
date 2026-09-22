@@ -25,18 +25,20 @@ Usage:
 
 import argparse
 import contextlib
+import json
 import multiprocessing
 import os
 import queue as queue_module
+import shutil
 import sys
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from functools import partial
 from pathlib import Path
-from tempfile import gettempdir
+from tempfile import gettempdir, mkdtemp
 
-from already_done import already_documented, outcome_from_previous_run
 from checkpoints import CheckpointStore
 from describe_csv import describe_csv
 from identifiers import IdentifierCheck, names_worth_checking
@@ -53,10 +55,11 @@ from settings import (
     DEFAULT_VALUES_TRACKED,
     INDEX_FILENAME,
     MARKDOWN_SUBDIRECTORY,
+    SINGLE_VALUE_THRESHOLD,
+    STAGING_PREFIX,
     TEXT_SUBDIRECTORY,
 )
 from sources import dataset_stem, estimate_row_count, matched_csv_suffix
-from staging import StagingArea, staged_copy
 
 # One worker per file, each in its own process. Reading a CSV is mostly pandas
 # doing CPU work, so threads would queue up behind each other; separate
@@ -119,8 +122,7 @@ def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
             record_as=recorded_file,
         )
     except Exception as problem:
-        # One unreadable file must not stop the rest of the directory. The
-        # reason is written out in full so it can be diagnosed later.
+        # One unreadable file must not stop the rest of the directory.
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(
             f"Could not read {recorded_file}\n\n{traceback.format_exc()}",
@@ -133,15 +135,13 @@ def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
             "report_path": report_path,
         }
 
-    # print_report writes to the screen; sending that to a file keeps one
-    # version of the report rather than two that can drift apart.
+    # The report is print_report's output redirected to a file -- one version
+    # of it rather than two that can drift apart.
     with open(report_path, "w", encoding="utf-8") as handle:
         with contextlib.redirect_stdout(handle):
             print_report(result, settings["values_shown"])
 
-    # The par-baked Croissant, and its Markdown rendered by the same tool that
-    # renders reviewed ones. A failure here must not lose the report we just
-    # wrote, so it is recorded rather than raised.
+    # A Croissant failure is recorded, not raised: the report is already written.
     croissant_path = markdown_path = None
     croissant_problem = None
     if not settings.get("skip_croissant"):
@@ -158,9 +158,8 @@ def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
             croissant_problem = f"{type(problem).__name__}: {problem}"
 
     concerns = names_worth_checking(result["identifiers"]["columns_of_concern"])
-    # Columns carrying nothing. Worth surfacing in the index: a file where a
-    # third of the columns are empty or constant is a different proposition
-    # from one where none are, and you should not have to open a report to see it.
+    # Empty and constant columns go in the index: you should not have to open a
+    # report to see that a third of a file's columns carry nothing.
     empty_columns = [name for name, column in result["columns"].items()
                      if column["is_all_empty"]]
     constant_columns = [name for name, column in result["columns"].items()
@@ -194,16 +193,206 @@ def worker_count(requested, file_count):
     return max(1, min(requested, file_count))
 
 
+# --- copying to local disk before reading -------------------------------------
+#
+# On a parallel filesystem like Lustre, opening a file costs a round trip to a
+# shared metadata server, so a run over a thousand files spends most of its life
+# waiting rather than reading. Copying a file over in one go and reading it from
+# local disk turns many small waits into one sequential transfer. It reads every
+# byte, so it only pays when the file was going to be read through anyway, and
+# on a local filesystem it is pure loss -- off unless asked for.
+#
+# Copying happens inside each worker: it copies its file, reads it, deletes the
+# copy, then takes the next one. That keeps the number of copies on local disk
+# (and readers on the shared filesystem) to the worker count, without any worker
+# waiting for the others.
+
+class StagingArea:
+    """The local directory the copies go in, made by the parent.
+
+    One process is responsible for removing it: a worker killed mid-copy cannot
+    clean up after itself. Used as a context manager so the directory goes even
+    if the run is interrupted.
+    """
+
+    def __init__(self, parent_directory=None):
+        # None lets mkdtemp pick, which honours $TMPDIR -- on a compute node
+        # that usually points at node-local storage, the whole point of copying.
+        self.parent_directory = parent_directory
+        self.root = None
+
+    def __enter__(self):
+        if self.parent_directory is not None:
+            Path(self.parent_directory).mkdir(parents=True, exist_ok=True)
+        self.root = Path(mkdtemp(prefix=STAGING_PREFIX, dir=self.parent_directory))
+        return self
+
+    def __exit__(self, *_unused):
+        if self.root is not None:
+            shutil.rmtree(self.root, ignore_errors=True)
+            self.root = None
+        return False                    # never swallow an exception
+
+
+@contextmanager
+def staged_copy(root, original):
+    """Copy one file into `root`, yield (path to read, problem), then delete it.
+
+    A file that cannot be copied is yielded as itself, so it still gets read,
+    just over the slow filesystem: losing a copy should cost time, not results.
+    The copy keeps the file's own name, in a directory of its own, because
+    reports and checkpoints are named after the file.
+    """
+    original = Path(original)
+    holding = Path(mkdtemp(dir=root))
+    try:
+        destination = holding / original.name
+        try:
+            # copy2 keeps size and modification time -- what the checkpoint
+            # fingerprint is made of, so a resumed run still recognises its file.
+            shutil.copy2(original, destination)
+        except Exception as problem:
+            yield original, problem
+        else:
+            yield destination, None
+    finally:
+        shutil.rmtree(holding, ignore_errors=True)
+
+
+# --- recognising files a previous run already documented ----------------------
+
+def expected_outputs(output_directory, csv_file, want_croissant=True):
+    """The files a finished run leaves behind for one CSV.
+
+    want_croissant follows --no-croissant, so a run made without Croissants is
+    not asked to redo the directory for output it was never told to write.
+    """
+    stem = dataset_stem(csv_file)
+    outputs = {"report": output_directory / TEXT_SUBDIRECTORY / f"{stem}.txt"}
+    if want_croissant:
+        outputs["croissant"] = (output_directory / CROISSANT_SUBDIRECTORY
+                                / f"{stem}.parbaked.json")
+        outputs["markdown"] = (output_directory / MARKDOWN_SUBDIRECTORY
+                               / f"{stem}.parbaked.md")
+    return outputs
+
+
+def already_documented(output_directory, csv_file, want_croissant=True):
+    """True when every output this run would write is already there.
+
+    Every one of them, not any: a run killed partway can leave a report with no
+    Croissant beside it, and treating that as done would bake in the half-
+    finished state. Unlike checkpointing, this never notices a file changing
+    underneath it -- it only looks at whether the output exists.
+    """
+    outputs = expected_outputs(output_directory, csv_file, want_croissant)
+    return all(path.exists() for path in outputs.values())
+
+
+def outcome_from_previous_run(output_directory, csv_file, want_croissant=True):
+    """Rebuild a skipped file's index entry from what the last run wrote.
+
+    Shaped like describe_one_csv's outcome, with "skipped" set for the display.
+    The par-baked Croissant holds everything the index says about a file, so the
+    entry is read back from there rather than reduced to "skipped". With no
+    Croissant readable, the file is still skipped but nothing is claimed about
+    what is in it.
+    """
+    outputs = expected_outputs(output_directory, csv_file, want_croissant)
+    outcome = {
+        "file": csv_file,
+        "ok": True,
+        "skipped": True,
+        "report_path": outputs["report"],
+        "croissant_path": outputs.get("croissant"),
+        "markdown_path": outputs.get("markdown"),
+        "croissant_problem": None,
+        "seconds": 0.0,
+    }
+
+    document = _read_croissant(outputs.get("croissant"))
+    if document is None:
+        return {**outcome, **_nothing_known()}
+    return {**outcome, **_findings_from(document)}
+
+
+def _read_croissant(path):
+    if path is None or not path.exists():
+        return None
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        # A truncated or hand-edited Croissant should cost a detailed index
+        # entry, not the run.
+        return None
+
+
+def _nothing_known():
+    """What to say when the previous run's findings cannot be read back.
+
+    Columns worth checking are unknown rather than none: this tool flags and
+    never certifies, and an empty list would read as "nothing to check" about a
+    file nobody has looked at.
+    """
+    return {
+        "rows_read": 0,
+        "column_count": 0,
+        "scope": "not re-read; see the existing report",
+        "columns_to_check": [],
+        "check_results_unknown": True,
+        "empty_columns": [],
+        "constant_columns": [],
+    }
+
+
+def _findings_from(document):
+    """The index's facts, taken from a par-baked Croissant."""
+    provenance = document.get("_parbake", {})
+    measurements = document.get("_parbake_measurements", {})
+    if not isinstance(measurements, dict) or not measurements:
+        return _nothing_known()
+
+    # Croissants written before the anonymity flags were recorded have neither
+    # key, so they are marked unknown rather than claimed clean.
+    knows_about_checks = "columns_of_concern" in provenance
+
+    return {
+        "rows_read": provenance.get("rows_read", 0),
+        "column_count": len(measurements),
+        "scope": provenance.get("scope", "unknown"),
+        "columns_to_check": names_worth_checking(
+            provenance.get("columns_of_concern", [])),
+        "check_results_unknown": not knows_about_checks,
+        "empty_columns": [name for name, column in measurements.items()
+                          if _is_all_empty(column)],
+        "constant_columns": [name for name, column in measurements.items()
+                             if _holds_one_value(column) and not _is_all_empty(column)],
+    }
+
+
+def _is_all_empty(column):
+    rows_seen = column.get("rows_seen", 0)
+    return bool(rows_seen) and column.get("empty_count", 0) == rows_seen
+
+
+def _holds_one_value(column):
+    """The same test the measuring code applies, against the recorded counts."""
+    rows_seen = column.get("rows_seen", 0)
+    most_common = column.get("most_common_values") or []
+    if not rows_seen or not most_common:
+        return False
+    return most_common[0].get("count", 0) / rows_seen >= SINGLE_VALUE_THRESHOLD
+
+
 def _describe_in_worker(job):
     """Describe one file. Runs in a worker process.
 
     Progress goes back to the parent over a queue rather than being printed
-    here: several workers writing to the same terminal at once would interleave
-    into nonsense.
+    here: several workers sharing a terminal would interleave into nonsense.
 
-    When a staging directory is given, this worker copies its own file there,
-    reads the copy, and deletes it before returning -- so it takes its next
-    file the moment it is ready, without waiting for any other worker.
+    With a staging directory, this worker copies its file there, reads the
+    copy, and deletes it -- taking its next file as soon as it is ready.
     """
     (csv_file, output_directory, settings, progress_queue,
      checkpoint_directory, checkpoint_every, staging_root) = job
@@ -213,9 +402,7 @@ def _describe_in_worker(job):
 
     progress_queue.put(("copying", csv_file.name, 0, 0.0))
     with staged_copy(staging_root, csv_file) as (read_path, problem):
-        # Estimating from the local copy costs a fraction of what it costs over
-        # a filesystem where every open is a round trip, which is why the run
-        # did not do it up front.
+        # Cheap from the local copy, which is why it was not done up front.
         progress_queue.put(
             ("estimate", csv_file.name, estimated_rows_for(read_path, settings), 0.0))
         outcome = _describe_and_report(read_path, csv_file, job)
@@ -225,17 +412,20 @@ def _describe_in_worker(job):
     return outcome
 
 
+def _send_progress(progress_queue, shown_name, rows_read, seconds):
+    """A worker's on_progress callback: post a progress message to the parent."""
+    progress_queue.put(("progress", shown_name, rows_read, seconds))
+
+
 def _describe_and_report(read_path, record_as, job):
-    """Read one file, sending progress back to the parent as it goes."""
+    """Read one file, sending progress back to the parent as it goes.
+
+    The display is keyed by the name of the file the user asked for, which is
+    not the file being read when a local copy was made.
+    """
     (csv_file, output_directory, settings, progress_queue,
      checkpoint_directory, checkpoint_every, _staging_root) = job
-
-    # The display is keyed by the name of the file the user asked for, which is
-    # not the file being read when a local copy was made.
     shown_name = csv_file.name
-
-    def report(rows_read, seconds):
-        progress_queue.put(("progress", shown_name, rows_read, seconds))
 
     progress_queue.put(("start", shown_name, 0, 0.0))
     # Built inside the worker: a CheckpointStore is cheap to make and this keeps
@@ -244,8 +434,8 @@ def _describe_and_report(read_path, record_as, job):
                                   enabled=checkpoint_directory is not None,
                                   every_rows=checkpoint_every)
     outcome = describe_one_csv(read_path, output_directory, settings,
-                               on_progress=report, checkpoints=checkpoints,
-                               record_as=record_as)
+                               on_progress=partial(_send_progress, progress_queue, shown_name),
+                               checkpoints=checkpoints, record_as=record_as)
     progress_queue.put(("finished", shown_name, outcome, 0.0))
     return outcome
 
@@ -299,13 +489,9 @@ def estimated_rows_for(path, settings):
 
 
 def _pool_context():
-    """The multiprocessing context workers are started from.
-
-    "fork" is the default on Linux but is unsafe here: the manager below runs a
-    thread, and forking a multi-threaded process can deadlock the child. Python
-    3.12 warns about it and 3.14 changes the default. "forkserver" forks from a
-    clean single-threaded helper, which is both safe and quicker to start than
-    "spawn"; not every platform has it, so fall back.
+    """The multiprocessing context workers are started from: forkserver, not
+    the default fork -- forking a threaded process can deadlock (see NOTES.md).
+    Not every platform has it, so fall back to spawn.
     """
     try:
         return multiprocessing.get_context("forkserver")
@@ -370,17 +556,19 @@ def _drain(progress_queue, display):
             return
 
 
+def _show_progress(display, name, rows_read, seconds):
+    """An on_progress callback for this process: fold it into the display now."""
+    display.update(name, rows_read=rows_read, seconds=seconds)
+    display.draw()
+
+
 def run_one_at_a_time(csv_files, output_directory, settings, display,
                       checkpoint_directory=None,
                       checkpoint_every=CHECKPOINT_EVERY_ROWS, staging_root=None):
     """The same work in this process. Used with --workers 1, and easier to debug."""
     results = []
     for csv_file in csv_files:
-
-        def report(rows_read, seconds, name=csv_file.name):
-            display.update(name, rows_read=rows_read, seconds=seconds)
-            display.draw()
-
+        report = partial(_show_progress, display, csv_file.name)
         checkpoints = CheckpointStore(checkpoint_directory,
                                       enabled=checkpoint_directory is not None,
                                       every_rows=checkpoint_every)
@@ -420,6 +608,9 @@ def _split_off_already_done(csv_files, output_directory, settings, skip_existing
     if not skip_existing:
         return csv_files, []
 
+    # NOTE: settings["skip_croissant"] raises KeyError if a caller builds the
+    # settings dict by hand without the key; describe_one_csv uses .get() for
+    # the same reason. main() always sets it, so this is latent. Left as-is.
     want_croissant = not settings["skip_croissant"]
     still_to_do, skipped = [], []
     for csv_file in csv_files:
@@ -476,10 +667,10 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
     """Document every CSV in a directory, and write the index.
 
     stage_locally has each worker copy its file to local disk before reading
-    it, for shared filesystems where opening a file is expensive. See staging.py.
+    it, for shared filesystems where opening a file is expensive.
 
     skip_existing leaves alone any file whose output is already there, and
-    takes its index entry from the previous run. See already_done.py.
+    takes its index entry from the previous run.
 
     Returns (results, other_files).
     """
@@ -499,12 +690,9 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
         results = []
     else:
         # An estimate per file, so the bars have something to fill towards.
-        #
-        # When files are being copied locally each worker estimates its own,
-        # from the copy, and sends the number back. Estimating them all here
-        # first would mean opening every file over the slow filesystem before
-        # anything appeared on screen, which is the delay that mode exists to
-        # avoid. Those files start with a "?" bar and fill in as they begin.
+        # When files are copied locally, each worker estimates its own from the
+        # copy instead -- estimating here would open every file over the slow
+        # filesystem first, the very delay that mode exists to avoid.
         estimated_rows = {}
         if not stage_locally:
             for csv_file in csv_files:
@@ -516,10 +704,8 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
         )
         display.draw(force=True)
 
-        # One staging directory for the whole run, made here so that this
-        # process is the one responsible for removing it. Workers copy into it
-        # and clear up after themselves; this catches whatever a killed worker
-        # could not.
+        # One staging directory for the whole run, made and removed here: a
+        # worker killed mid-copy cannot clean up after itself.
         with ExitStack() as cleanup:
             staging_root = None
             if stage_locally:
@@ -545,6 +731,7 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
     # progress to show -- but they belong in the index, in the order they
     # appear in the directory rather than bunched at one end.
     if skipped:
+        # Same latent KeyError as in _split_off_already_done, noted there.
         want_croissant = not settings["skip_croissant"]
         reused = {csv_file: outcome_from_previous_run(
             output_directory, csv_file, want_croissant) for csv_file in skipped}

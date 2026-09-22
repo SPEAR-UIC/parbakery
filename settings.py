@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
 """Settings for reading and describing CSV files.
 
-Everything here is meant to be changed. One place to look, one place to edit;
-every other module imports from this one rather than keeping its own copy.
-
-Where a value was chosen by measurement rather than taste, the comment says what
-was measured. NOTES.md has the fuller reasoning.
+Everything here is meant to be changed; every other module imports from this one
+rather than keeping its own copy. Where a value was chosen by measurement,
+NOTES.md has the story behind it.
 """
 
 import sys
 
-# parbake needs Python 3.8. Checked here because every other module imports this
-# one, so the message arrives before anything else can fail confusingly.
-#
-# 3.8 is the floor for two reasons: ProcessPoolExecutor(mp_context=...), which is
-# how the worker pool avoids forking a process that already has threads, and
-# Path.unlink(missing_ok=True). On an older interpreter the first of those failed
-# with a bare "TypeError: __init__() got an unexpected keyword argument", which
-# says nothing useful about the cause.
+# Checked here because every other module imports this one, so the message
+# arrives before anything else can fail confusingly. See NOTES.md for why 3.8.
 if sys.version_info < (3, 8):
     raise SystemExit(
         "parbake needs Python 3.8 or newer; this is "
@@ -30,12 +22,8 @@ if sys.version_info < (3, 8):
 
 # --- which files we read --------------------------------------------------
 
-# Compression pandas can decompress by itself, given the filename. Reading needs
-# no special handling; estimating a row count does, because counting newlines in
-# compressed bytes measures nothing.
-#
-# zip is left out deliberately: an archive can hold several files, and choosing
-# one is a judgement rather than a lookup.
+# Compression pandas can decompress itself, given the filename. zip is left out:
+# an archive can hold several files, and choosing one is a judgement, not a lookup.
 COMPRESSION_SUFFIXES = (".gz", ".bz2", ".xz")
 
 # Everything treated as a CSV, longest first so ".csv.gz" wins over ".csv".
@@ -55,23 +43,12 @@ LITERAL_READ_SETTINGS = {
 
 # --- how much to read at a time -------------------------------------------
 
-# Batch size in CELLS rather than rows, because memory is rows times columns.
-# A fixed row count makes a 66-column file cost twenty times a 3-column one, and
-# a worker that is fine on one file gets killed on the next.
-#
-# Measured on a 66-column file, peak RSS per worker: 660,000 cells came to
-# 158 MB, 6,600,000 cells to 418 MB -- roughly 44 bytes a cell on a ~130 MB
-# floor, with time barely moving. At eight workers the old fixed 100,000 rows
-# came to 3.3 GB, which is enough to be killed on a modest node.
+# Batch size in CELLS rather than rows, because memory is rows times columns
+# (measurements in NOTES.md).
 CELL_BUDGET_PER_BATCH = 1_000_000
 
-# Bounds on the row count that budget works out to. The lower keeps a very wide
-# file from reading a handful of rows at a time.
-#
-# The upper is 100,000 because that was the old fixed default and going above it
-# made narrow files worse on both counts: a 3-column file at a 250,000 cap took
-# 247 MB and 3.5 s against 201 MB and 3.2 s at 100,000. Capping here makes cell
-# budgeting an improvement for wide files and a no-op for narrow ones.
+# Bounds on the row count that budget works out to; both ends measured, see
+# NOTES.md.
 MINIMUM_BATCH_ROWS = 2_000
 MAXIMUM_BATCH_ROWS = 100_000
 
@@ -79,8 +56,7 @@ MAXIMUM_BATCH_ROWS = 100_000
 DEFAULT_PREVIEW_ROWS = 1000
 
 # Files at or below this size have their rows counted exactly rather than
-# estimated: reading 8 MB to count newlines takes hundredths of a second, and
-# sampling a small file gives a worse answer than reading it.
+# estimated -- reading 8 MB to count newlines is cheaper than sampling it.
 EXACT_ROW_COUNT_LIMIT = 8 << 20
 
 
@@ -91,9 +67,9 @@ EXACT_ROW_COUNT_LIMIT = 8 << 20
 # Compared without regard to case.
 NULL_LIKE_TEXT = frozenset({"na", "n/a", "null", "nan", "none"})
 
-# Different values counted per column. Past this, new values stop being taken
-# note of, which keeps memory flat on a column like a row ID where every value
-# differs. The distinct count then becomes a floor, and says so.
+# Different values counted per column. Past this, new values stop being tracked,
+# which keeps memory flat on a column where every value differs. The distinct
+# count then becomes a floor, and says so.
 DEFAULT_VALUES_TRACKED = 1000
 
 # A column "holds one value" when one value covers at least this share of ALL
@@ -108,9 +84,8 @@ SINGLE_VALUE_THRESHOLD = 0.99
 DEFAULT_VALUES_SHOWN = 10
 
 # A list of values is only worth printing when the values repeat. Below this
-# share of the rows the list is a sample of a long tail and describes nothing,
-# so one summary line is printed instead. Measured on real files: identifier and
-# timestamp columns land under 1%, columns with a real shape well above 10%.
+# share of the rows the list describes nothing, so one summary line is printed
+# instead. Measured on real files; see NOTES.md.
 MINIMUM_LISTING_COVERAGE = 0.10
 
 
@@ -145,15 +120,8 @@ CHECKPOINT_DIRECTORY_NAME = ".parbake_checkpoints"
 
 # --- copying files to local disk before reading them ----------------------
 
-# On a parallel filesystem like Lustre, opening a file costs a round trip to a
-# metadata server shared by the whole machine. A run over a thousand files
-# spends that cost a thousand times before it reads anything worth having.
-# Copying each file over in one sequential transfer and reading it locally
-# trades many small waits for one large one.
-#
-# Off by default: it reads every byte of every file, so it only pays when the
-# file was going to be read through anyway, and on a local filesystem it is
-# pure loss.
+# Prefix for the temporary directory each run copies into. Why copying exists at
+# all, and why it is off by default, is explained where it happens: parbakery.py.
 STAGING_PREFIX = "parbake_staging_"
 
 

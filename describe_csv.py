@@ -1,37 +1,20 @@
 #!/usr/bin/env python3
 """Describe what is in a CSV file.
 
-Two jobs, both aimed at large files:
+Two jobs, both aimed at large files: what each column actually contains (data
+quality), and whether a shared file is the same file (validation).
 
-  * data quality -- what does each column actually contain?
-  * validation   -- if this file is shared, is it the same file?
+A preview reads only the first N rows; a full scan reads everything in batches,
+holding only running totals in memory. Both modes measure exactly the same
+things, so a preview and a full scan can be compared directly.
 
-Two ways to run it. A preview reads only the first N rows, so you can see the
-shape of a file in seconds. A full scan reads everything in batches, holding
-only running totals in memory, so file size is not a limit.
-
-Both modes measure exactly the same things, so a preview and a full scan can be
-compared directly -- which is how you find out whether a preview can be trusted.
-
-Everything is read as text. Nothing is converted on the way in, so the literal
-word "NA" stays the word "NA" instead of quietly becoming a missing value.
-Numbers are still measured; we just make a copy to measure rather than changing
+Everything is read as text -- the literal word "NA" stays a word rather than
+becoming a missing value. Numbers are measured on a copy, never by converting
 what was read.
-
-This module is the orchestration. The pieces live next door:
-
-    settings.py     every constant
-    sources.py      which files we read, compression, row estimates
-    measuring.py    ColumnSummary -- the per-column accumulators
-    identifiers.py  IdentifierCheck -- the un-anonymised data check
-    checkpoints.py  saving progress so a killed run can be resumed
-    reporting.py    printing the result
 
 Usage:
     python3 describe_csv.py data.csv                # full scan
-    python3 describe_csv.py data.csv --preview      # first 1000 rows
     python3 describe_csv.py data.csv --preview 5000
-    python3 describe_csv.py data.csv --json summary.json
 """
 
 import argparse
@@ -164,9 +147,8 @@ def describe_csv(
         "checked": identifier_check is not None,
     }
 
-    # What to call the file in the report. Normally the file we read, but when
-    # a copy was made to read from, the report has to name the original -- the
-    # copy is temporary and will not be there when anyone reads this.
+    # When a copy was made to read from, the report names the original -- the
+    # copy will not be there when anyone reads this.
     described = Path(record_as) if record_as is not None else path
 
     return {

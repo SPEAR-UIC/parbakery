@@ -1,35 +1,15 @@
 #!/usr/bin/env python3
 """Turn a measured CSV into a par-baked Croissant file.
 
-Par-baked means machine-generated and not reviewed by anybody. It is the start
-of a Croissant file, not one. A human has to write the field descriptions, the
-data types, the licence, the citation and the caveats before it means anything.
+Par-baked means machine-generated and not reviewed by anybody. A human has to
+write the field descriptions, data types, licence, citation and caveats before
+it means anything.
 
-## Why these files deliberately fail validation
-
-A par-baked file that passes `mlcroissant validate` is dangerous, because
-passing validation is the thing people check before treating a file as done.
-Structure is not meaning: a file can be perfectly well formed and still say
-nothing true about the data.
-
-So the generated file fails on purpose. `conformsTo` names a version that does
-not exist, which mlcroissant reports as an error and not a warning.
-
-The file is also built so that fixing it is a ladder rather than a maze. Every
-error a person sees is real work they have to do, and it validates exactly when
-that work is finished. Measured against mlcroissant 1.1.0:
-
-    as generated      2 errors   the bad conformsTo, and the @type it implies
-    fix conformsTo   17 errors   a missing checksum, and 16 fields with no dataType
-    add a checksum   16 errors   the 16 fields with no dataType
-    add dataTypes     0 errors   it validates
-
-That ladder is why the file uses `cr:FileObject` rather than `sc:FileObject`.
-Under the par-baked conformsTo, mlcroissant falls back to schema.org type
-expectations, so `cr:` raises one extra error there. But `sc:` would leave the
-file structurally wrong under a real conformsTo, and fixing the version would
-produce 35 errors about "malformed source data" that have nothing to do with
-what is actually missing. One clear extra error now beats a maze later.
+The generated file FAILS VALIDATION ON PURPOSE: `conformsTo` names a version
+that does not exist, which mlcroissant reports as an error. A par-baked file
+that passed validation would be dangerous -- people treat "it validates" as
+"it is done". The design of that failure, and the ladder of errors a person
+works through to finish the file, is in NOTES.md.
 
 Nothing here writes a file named `.croissant.json`. That name is for a file a
 person has finished.
@@ -209,11 +189,10 @@ def _provenance(result, generator_version):
         "scope": file_details["scope"],
         "rows_read": file_details["rows_read"],
         "rows_read_is_the_whole_file": file_details["scope"] == "full scan",
-        # The anonymity flags belong in the machine-readable record, not only
-        # in the prose report: they are the most consequential thing measured,
-        # and anything reading this file back needs to see them. "checked"
-        # says whether the check ran at all -- an empty list from a run that
-        # skipped the check does not mean there is nothing to find.
+        # The anonymity flags are the most consequential thing measured, so they
+        # live here as well as in the prose report. "checked" says whether the
+        # check ran at all -- an empty list from a run that skipped it does not
+        # mean there is nothing to find.
         "anonymity_check_ran": result["identifiers"]["checked"],
         "columns_of_concern": list(result["identifiers"]["columns_of_concern"]),
     }

@@ -1,40 +1,21 @@
 #!/usr/bin/env python3
 """Saving progress so a killed run can carry on rather than start again.
 
-Reading a large file takes a long time, and long-running processes get killed --
-by the out-of-memory killer, by a scheduler, by someone closing a laptop. This
-writes the accumulator state out every so often so the next run picks up where
-the last one stopped.
+Long-running processes get killed -- by the OOM killer, a scheduler, a closed
+laptop. This writes the accumulator state out every so often (every
+CHECKPOINT_EVERY_ROWS rows) so the next run picks up where the last stopped.
 
-## Why this is safe when splitting a file across workers is not
+Unlike splitting a file across workers, this cannot change a measurement: it
+serialises THE ONE accumulator and carries on adding to it, so the capped value
+table sees the same values in the same order as an uninterrupted read.
 
-Splitting makes two independently-capped value tables that have to be merged,
-and which values survive depends on where the split fell -- so the number of
-workers would change the measurements.
-
-Checkpointing serialises THE ONE accumulator and carries on adding to it. The
-capped table sees exactly the same values in exactly the same order as a read
-that was never interrupted. Verified: killed and resumed at three different
-points on a two-million-row file, every column identical to a straight read,
-including the seven columns that hit the cap.
-
-## What makes a checkpoint usable
-
-All of these, or it is ignored and the file is read from the start:
-
-  - the format version matches
-  - the source file's size and modification time are unchanged
-  - the settings that affect measurements are unchanged
-
-Size and modification time rather than a hash of the contents: hashing a 500 GB
-file to decide whether a resume is safe would cost more than the resume saves.
-That is a deliberate trade, and it means a file edited without changing its size
-or timestamp would resume wrongly. Nothing realistic does that.
-
-Batch size is deliberately NOT part of that fingerprint. Batch size cannot
-change a measurement -- there is a test asserting exactly that -- so resuming
-with a different one is fine, which matters because lowering it is the usual
-response to being killed.
+A checkpoint is used only when the format version matches, the source file's
+size and modification time are unchanged, and the settings that affect
+measurement are unchanged; otherwise the file is read from the start. Size and
+timestamp rather than a content hash: hashing a 500 GB file would cost more
+than the resume saves. Batch size is deliberately NOT fingerprinted -- it
+cannot change a measurement (there is a test for that), and lowering it is the
+usual response to being killed.
 """
 
 import json

@@ -27,8 +27,7 @@ def matched_csv_suffix(path):
     """The CSV suffix this path ends with, or "" if it is not one we read.
 
     Path.suffix is no use here: for "jobs.csv.gz" it returns ".gz", so a plain
-    suffix check quietly treats every compressed file as something else. That
-    was the whole bug.
+    suffix check quietly skips every compressed file.
     """
     name = str(path).lower()
     for suffix in CSV_SUFFIXES:
@@ -66,10 +65,9 @@ def _decompressor_for(compression):
 def _estimate_compressed_rows(path, compression, want_bytes=1 << 18, chunk=1 << 15):
     """Estimate rows in a compressed file, from the ratio it actually achieves.
 
-    Feeds compressed bytes in measured chunks and counts what comes out, so the
-    ratio is real. Reading through gzip.open and asking the underlying file how
-    far it got does not work -- buffering reads far ahead, and on a small file
-    it swallows the lot, giving a ratio near 1 and an 85% error.
+    Feeds compressed bytes in measured chunks and counts what comes out. Going
+    through gzip.open does not work: its buffering reads far ahead, so on a
+    small file the ratio comes out near 1 and the estimate is wildly wrong.
     """
     decompressor = _decompressor_for(compression)
     produced, compressed_fed = bytearray(), 0
@@ -100,15 +98,12 @@ def estimate_row_count(path, sample_bytes=1 << 16, sample_points=8):
     """Roughly how many rows are in this file, without reading all of it.
 
     Takes a few samples from evenly spaced points, works out the average bytes
-    per line across them, and divides the file size by it.
+    per line across them, and divides the file size by it. Sampling only the
+    start is not enough: the Polaris export's early rows run longer than its
+    average, which made a start-only estimate 24% low (see NOTES.md).
 
-    Sampling only the start is not good enough. The Polaris export has a column
-    holding node lists up to 2,048 characters, and its early rows are longer
-    than its average, which made a start-only estimate 24% low. Spreading the
-    samples brings that to under 3%.
-
-    Only used to put a percentage on a progress bar, so a few percent out does
-    not matter. Returns None if the file is too small or too odd to guess from.
+    Only feeds a progress bar, so a few percent out does not matter. Returns
+    None if the file is too small or too odd to guess from.
     """
     path = Path(path)
     file_size = path.stat().st_size

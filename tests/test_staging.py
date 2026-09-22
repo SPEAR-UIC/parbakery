@@ -1,4 +1,5 @@
-"""Tests for staging.py -- copying a file to local disk before reading it.
+"""Tests for the staging code in parbakery.py -- copying a file to local disk
+before reading it.
 
 The point of staging is to read files somewhere fast, while everything written
 down still names the file the user actually asked about. These tests cover both
@@ -10,7 +11,7 @@ import pytest
 
 from settings import DEFAULT_PREVIEW_ROWS, DEFAULT_VALUES_SHOWN, DEFAULT_VALUES_TRACKED
 from parbakery import document_directory
-from staging import StagingArea, staged_copy
+from parbakery import StagingArea, staged_copy
 
 
 def make_settings(preview_rows=DEFAULT_PREVIEW_ROWS):

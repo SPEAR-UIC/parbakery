@@ -1,58 +1,56 @@
 #!/usr/bin/env python3
 """Progress display for a run that works on several files at once.
 
-One line per file, redrawn in place, so a long run looks like this:
+One line per file, redrawn in place:
 
     [1/4] POLARIS_20220809_20221231.csv  [##########----------]  52%   20,480 rows   0.8s
     [2/4] aurora_dim_job_comp_2026-01.csv  [####################] done   31,108 rows   0.4s
     [3/4] id_mapping.csv                   waiting
 
-Redrawing in place needs a terminal. When the output is a file or a pipe, the
-same information is printed as ordinary lines instead, because a screenful of
-cursor-movement codes in a log is worse than no progress at all.
+Redrawing in place needs a terminal; with a file or pipe instead, the same
+information is printed as ordinary lines.
+
+Also holds the resource line: memory held and cores busy across the whole
+process tree, via psutil (an earlier version parsed /proc by hand; psutil does
+it better, including the forkserver's grandchildren).
 """
 
+import os
 import shutil
 import sys
 import time
 
-from formatting import describe_seconds, truncate_end, truncate_start
-from resources import REFRESH_SECONDS as RESOURCE_SECONDS, ResourceMonitor
+import psutil
+
+from reporting import describe_bytes, describe_seconds, truncate_end, truncate_start
 
 BAR_WIDTH = 20
 FILLED = "#"
 EMPTY = "-"
 
-# How often the display is redrawn, in seconds. Fast enough to look alive,
-# slow enough that drawing it is not part of the measurement.
-#
-# Kept separate from the resource line's own rate (RESOURCE_SECONDS, five
-# seconds). Reading every worker's CPU and memory is far more expensive than
-# re-rendering text, and on a run with hundreds of workers doing it on the
-# redraw clock means most of the time goes on measuring rather than working.
+# The display redraws at most every REDRAW_SECONDS; the resource line refreshes
+# on its own, slower clock, since reading every worker's CPU and memory is far
+# more expensive than re-rendering text.
 REDRAW_SECONDS = 0.2
+REFRESH_SECONDS = 5.0
+RESOURCE_SECONDS = REFRESH_SECONDS       # the name the display has always used
 
-
-# The least of a trailing field worth showing when it has to be cut. Less than
-# this and the field is left out, rather than ending the line in a stub like
-# "4s…" that looks like part of the time.
+# The least of a trailing field worth showing when a line has to be cut; less
+# than this and the field is dropped rather than ending in a stub.
 SHORTEST_CUT_FIELD = 8
 
 
 def fit_line(line, limit):
     """A display line cut to `limit` characters, at a field boundary where possible.
 
-    Fields in a display line are separated by at least two spaces. When the
-    limit falls between fields, the line ends at the last whole one. When it
-    falls inside the last field -- a finished file's note -- that field is cut
-    with an ellipsis if enough of it still shows, and otherwise left out.
+    Fields are separated by at least two spaces; a cut between fields ends the
+    line at the last whole one. A cut inside the last field gets an ellipsis if
+    enough of it still shows, and is dropped otherwise.
     """
     if len(line) <= limit:
         return line
     cut = line[:limit]
-    # Between fields only on a run of two or more spaces. A single space is
-    # inside a field -- "20 cols, 3 constant" -- and cutting there would look
-    # like the whole of it.
+    # Only a run of two spaces is a field boundary; a single space is inside a field.
     around = line[max(0, limit - 1): limit + 1]
     if around == "  " or line[limit: limit + 2] == "  " or cut.endswith("  "):
         return cut.rstrip()
@@ -73,9 +71,7 @@ def render_bar(fraction, width=BAR_WIDTH):
     return FILLED * filled + EMPTY * (width - filled)
 
 
-# What each word in the display means. The progress line is squeezed to fit
-# beside a bar, so every word in it is an abbreviation of something; spelling
-# them out once costs five lines and saves everyone guessing.
+# What each abbreviated word in the display means, spelled out once.
 DISPLAY_KEY = (
     "rows      rows checked",
     "cols      columns checked",
@@ -84,9 +80,7 @@ DISPLAY_KEY = (
     "check     flagged for an anonymity check",
 )
 
-# Only meaningful when files are being copied to local disk first, so it is
-# left out of the key otherwise rather than explaining something that will
-# never appear.
+# Only shown when files are being copied to local disk first.
 STAGING_KEY = ("copying   being copied to local disk, not yet read",)
 
 
@@ -96,6 +90,92 @@ def print_key(say=print, staging=False):
     for line in DISPLAY_KEY + (STAGING_KEY if staging else ()):
         say(f"    {line}")
 
+
+# --- what the run is costing right now ----------------------------------------
+
+TOTAL_CORES = psutil.cpu_count() or 1
+
+
+def process_tree(root_pid=None):
+    """This process and every process descended from it.
+
+    Descendants, not just children: the workers are grandchildren, started
+    through the forkserver, and walking one level missed all of them.
+    """
+    try:
+        root = psutil.Process(root_pid or os.getpid())
+        return [root] + root.children(recursive=True)
+    except psutil.Error:
+        return []
+
+
+class ResourceMonitor:
+    """Memory held and cores busy, across the whole process tree.
+
+    CPU is reported as cores busy, not time used: time only ever goes up, while
+    cores busy shows whether the workers are reading or waiting. A rate needs
+    two samples, which is why this is a class.
+    """
+
+    def __init__(self, root_pid=None):
+        self.root_pid = root_pid
+        # pid -> CPU seconds at last sighting, kept per process so an exiting
+        # worker cannot make the next rate negative.
+        self._cpu_by_pid = {}
+        self._sampled_at = None
+        self._cpu_total = 0
+
+    def sample(self):
+        """Memory in use, cores busy, and how many processes are running."""
+        processes = process_tree(self.root_pid)
+        memory = 0
+
+        for process in processes:
+            try:
+                memory += process.memory_info().rss
+                times = process.cpu_times()
+                self._cpu_by_pid[process.pid] = times.user + times.system
+            except psutil.Error:
+                continue        # it finished while we were looking
+
+        now = time.monotonic()
+        cpu_total = sum(self._cpu_by_pid.values())
+
+        cores_busy = None
+        if self._sampled_at is not None:
+            elapsed = now - self._sampled_at
+            if elapsed > 0:
+                cores_busy = (cpu_total - self._cpu_total) / elapsed
+
+        self._sampled_at = now
+        self._cpu_total = cpu_total
+
+        return {
+            "processes": len(processes),
+            "memory_bytes": memory,
+            "cores_busy": cores_busy,       # None until there are two samples
+        }
+
+    def line(self, workers=None):
+        """One line: workers running, memory held, cores busy.
+
+        The worker count is passed in rather than counted from the tree: the
+        tree also holds the forkserver and the manager, which are not workers.
+        """
+        reading = self.sample()
+
+        workers_text = (f"{workers} worker(s)" if workers is not None
+                        else f"{reading['processes']} process(es)")
+
+        busy = reading["cores_busy"]
+        cpu_text = "  ?  " if busy is None else f"{busy:.1f}"
+
+        return (f"  {workers_text}"
+                f"  |  {describe_bytes(reading['memory_bytes'])} in use"
+                f"  |  {cpu_text} of {TOTAL_CORES} cores busy")
+
+
+# --- the display itself -------------------------------------------------------
 
 class FileProgress:
     """What we know about one file's progress."""
@@ -115,9 +195,8 @@ class FileProgress:
     def elapsed(self):
         """How long this file has been going.
 
-        Timed here rather than taken from the worker's messages. Those only
-        arrive when a batch finishes, so a display driven by them alone sits
-        frozen on a slow file and looks like it has hung.
+        Timed here, not from the worker's messages: those only arrive when a
+        batch finishes, so a display driven by them sits frozen on a slow file.
         """
         if self.state in ("done", "failed"):
             return self.seconds
@@ -149,8 +228,8 @@ class FileProgress:
             return (f"  {label}  [{bar}]   done  {self.rows_read:>12,} rows"
                     f"  {describe_seconds(self.elapsed):>6}  {self.note}")
 
-        # Still reading. An estimated total gives a percentage; without one we
-        # can still show the rows so far, which is better than nothing.
+        # Still reading. Without an estimate there is no percentage, but the
+        # row count so far is still worth showing.
         if self.fraction is None:
             share = "  ?  "
         else:
@@ -167,11 +246,9 @@ class ProgressDisplay:
         self.stream = stream or sys.stderr
         self.show_resources = show_resources
         self.workers = workers
-        # Holds the previous CPU reading, so the next one can be a rate.
         self.monitor = ResourceMonitor() if show_resources else None
         self.resource_text = ""
         self.resources_read_at = 0.0
-        # Redrawing needs a terminal. Anything else gets plain lines.
         self.can_redraw = hasattr(self.stream, "isatty") and self.stream.isatty()
         self.files = [
             FileProgress(name, (estimated_rows or {}).get(name)) for name in names
@@ -187,19 +264,13 @@ class ProgressDisplay:
     def fit_names(self, columns):
         """How wide the file name can be so a line fits in this many columns.
 
-        Measured from a real line with an empty name rather than assumed: the
-        bar, the share, the row count and the time take a fixed amount, and the
-        [n/total] label grows with the number of files. A line wider than the
-        terminal wraps onto a second row, the cursor is then moved back up too
-        few rows on the next redraw, and every frame leaves a copy of the last
-        one behind -- the display repeats itself down the screen.
+        Measured from a real line rather than assumed: a line wider than the
+        terminal wraps, the cursor then lands wrong on the next redraw, and
+        every frame leaves a copy of the last one behind.
         """
         total = len(self.files)
         fixed = 0
-        # A finished line is a few characters longer than a reading one before
-        # its note starts. Fitting to the longer keeps the time on screen; only
-        # the note, which can be any length, is cut.
-        for state in ("reading", "done"):
+        for state in ("reading", "done"):      # a finished line is the longer
             sample = FileProgress("", estimated_rows=1)
             sample.state = state
             fixed = max(fixed, len(sample.line(total, total, 0)))
@@ -210,7 +281,6 @@ class ProgressDisplay:
         progress = self.by_name.get(name)
         if progress is None:
             return
-        # Start our own clock the moment a file begins.
         if changes.get("state") == "reading" and progress.started_at is None:
             progress.started_at = time.monotonic()
         if changes.get("state") in ("done", "failed") and progress.finished_at is None:
@@ -224,8 +294,7 @@ class ProgressDisplay:
         for progress in self.files:
             counts[progress.state] = counts.get(progress.state, 0) + 1
 
-        # Only mention the states that apply: "0 failed" on a healthy run is
-        # noise, and "copying" is meaningless unless files are being copied.
+        # Only states that apply: "0 failed" on a healthy run is noise.
         parts = []
         for state in ("done", "failed", "copying", "reading", "waiting"):
             if counts.get(state):
@@ -235,14 +304,10 @@ class ProgressDisplay:
     def window_of_file_lines(self, room):
         """At most `room` lines, showing the files that are actually moving.
 
-        Picking a window by position instead lets one slow file near the top
-        pin the screen in place, so it sits still while hundreds of others come
-        and go below it. Active files are picked out wherever they sit in the
-        list; every line carries its own [n/total], so a gap between them reads
-        perfectly well.
-
-        Room left over goes to whatever finished most recently, so completions
-        can be watched happening rather than only counted.
+        A window picked by position lets one slow file near the top pin the
+        screen. Active files are picked out wherever they sit; each line
+        carries its own [n/total], so gaps read fine. Leftover room goes to
+        whatever finished most recently.
         """
         if room <= 0:
             return []
@@ -262,8 +327,7 @@ class ProgressDisplay:
             )
             shown.update(finished[-spare:])
 
-        # Before anything has started there is nothing moving to show, so show
-        # what is about to be.
+        # Before anything has started there is nothing moving; show the first up.
         if not shown:
             shown = set(range(min(room, total)))
 
@@ -282,9 +346,6 @@ class ProgressDisplay:
 
         lines = []
         if self.show_resources:
-            # Refreshed on its own slower clock: it is context, not progress,
-            # and reading /proc for every worker on every frame would be work
-            # spent measuring instead of working.
             if now - self.resources_read_at >= RESOURCE_SECONDS or not self.resource_text:
                 self.resource_text = self.monitor.line(workers=self.workers)
                 self.resources_read_at = now
@@ -292,17 +353,15 @@ class ProgressDisplay:
             lines.append("")
 
         if self.can_redraw:
-            # A window can be resized mid-run, so its width is read every frame.
+            # A window can be resized mid-run, so its size is read every frame.
             columns = shutil.get_terminal_size((100, 24)).columns
             if columns != self.columns:
                 self.columns = columns
                 self.name_width = self.fit_names(columns)
 
-            # Redrawing works by moving the cursor up over what was written
-            # last time. The cursor cannot travel above the top of the screen,
-            # so writing more lines than the terminal is tall leaves it in the
-            # wrong place and the whole display scrolls away every frame. One
-            # row is left spare for the cursor to rest on.
+            # The cursor cannot travel above the top of the screen, so a frame
+            # taller than the terminal scrolls the whole display away. One row
+            # is left spare for the cursor to rest on.
             height = shutil.get_terminal_size((100, 24)).lines
             room = max(1, height - len(lines) - 1)
         else:
@@ -314,23 +373,19 @@ class ProgressDisplay:
                 for number, progress in enumerate(self.files, start=1)
             ]
         else:
-            # More files than screen. A count stands in for the ones not shown
-            # so nothing disappears silently, and the index written at the end
-            # has every file regardless.
+            # More files than screen: a count stands in for the ones not shown,
+            # so nothing disappears silently. The index has every file anyway.
             lines.append(self.summary_line())
             lines += self.window_of_file_lines(room - 1)
 
         if self.can_redraw:
-            # Every line is cut to one short of the width, so none wraps and the
-            # cursor movement below always lands back on the first line. The last
-            # column is left empty because some terminals wrap on a line that
-            # fills it exactly.
+            # Cut to one short of the width so no line wraps and the cursor
+            # movement below always lands back on the first line.
             lines = [fit_line(line, self.columns - 1) for line in lines]
 
-            # Each line is written over the last frame's in place, clearing only
-            # what is left to its right, and anything below the new frame is
-            # cleared at the end. Clearing the whole area first and then writing
-            # it again showed the screen blank for a moment, five times a second.
+            # Each line is written over the last frame's, clearing only to its
+            # right; anything below the new frame is cleared at the end.
+            # (Clearing the whole area first made the screen flicker blank.)
             frame = []
             if self.lines_drawn:
                 frame.append(f"\033[{self.lines_drawn}A")
@@ -339,8 +394,7 @@ class ProgressDisplay:
             self.stream.write("".join(frame))
             self.lines_drawn = len(lines)
         else:
-            # Not a terminal: only say something when a file finishes, or the
-            # log fills up with near-identical lines.
+            # Not a terminal: say something once per file, when it finishes.
             for progress in self.files:
                 if progress.state in ("done", "failed") and not progress.reported:
                     self.stream.write(progress.line(

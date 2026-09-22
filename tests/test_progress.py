@@ -257,7 +257,7 @@ def test_the_key_prints_each_term_with_its_meaning():
 # --- the resource line ----------------------------------------------------
 
 def test_the_resource_line_reports_workers_memory_and_cpu():
-    from resources import ResourceMonitor
+    from progress import ResourceMonitor
 
     line = ResourceMonitor().line(workers=4)
     assert "4 worker(s)" in line
@@ -268,7 +268,7 @@ def test_the_resource_line_reports_workers_memory_and_cpu():
 def test_the_worker_count_is_told_not_guessed():
     """The tree also holds a forkserver and a manager, which are not workers.
     Counting processes and calling them workers reported 2 for a 4-worker run."""
-    from resources import ResourceMonitor
+    from progress import ResourceMonitor
 
     assert "4 worker(s)" in ResourceMonitor().line(workers=4)
     assert "process(es)" in ResourceMonitor().line()     # honest when not told
@@ -279,7 +279,7 @@ def test_cpu_is_a_rate_not_a_running_total():
     doing now. Cores busy rises while reading and falls while waiting."""
     import time
 
-    from resources import ResourceMonitor
+    from progress import ResourceMonitor
 
     monitor = ResourceMonitor()
     assert monitor.sample()["cores_busy"] is None       # no rate from one sample
@@ -297,7 +297,7 @@ def test_cpu_is_a_rate_not_a_running_total():
 def test_a_worker_finishing_cannot_make_the_rate_negative():
     """CPU is tracked per process. Summing the tree and diffing the totals would
     go negative the moment a worker exited and took its time out of the sum."""
-    from resources import ResourceMonitor
+    from progress import ResourceMonitor
 
     monitor = ResourceMonitor()
     monitor.sample()
@@ -327,14 +327,14 @@ def test_the_resource_line_appears_above_the_bars():
 
 def test_a_process_that_has_gone_is_skipped_not_raised():
     """Workers come and go between being listed and being read."""
-    from resources import ResourceMonitor, process_tree
+    from progress import ResourceMonitor, process_tree
 
     assert process_tree(999_999_999) == []      # no such process, no exception
     assert ResourceMonitor(999_999_999).sample()["processes"] == 0
 
 
 def test_a_sample_counts_memory_across_the_tree():
-    from resources import ResourceMonitor
+    from progress import ResourceMonitor
 
     reading = ResourceMonitor().sample()
     assert reading["processes"] >= 1
@@ -351,7 +351,7 @@ def test_the_tree_reaches_grandchildren_not_just_children():
     import sys
     import time
 
-    from resources import process_tree
+    from progress import process_tree
 
     # a child that itself has a child, mirroring main -> forkserver -> worker
     grandparent = subprocess.Popen(
