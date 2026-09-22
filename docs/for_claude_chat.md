@@ -30,13 +30,9 @@ Modules:
   identifiers.py        IdentifierCheck, the anonymisation check
   sources.py            file matching, compression, batch size, row estimates
   checkpoints.py        CheckpointStore: save, validate, load, discard
-  already_done.py       --skip-existing, rebuilds index entries from outputs
-  staging.py            per-worker local copies
   parbaked_croissant.py builds the par-baked Croissant and its Markdown
-  reporting.py          per-file report and directory index
-  progress.py           per-file live display (uses resources.py)
-  resources.py          memory and CPU of the run's processes (psutil)
-  formatting.py         human-readable numbers, sizes, durations
+  reporting.py          per-file report, directory index, number formatting
+  progress.py           per-file live display, memory and CPU (psutil)
   settings.py           every constant
   croissant_to_md.py    standalone: any Croissant JSON to Markdown
   parsing_tools/pod_logs.py  standalone: Kubernetes pod logs to CSV

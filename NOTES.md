@@ -485,8 +485,9 @@ for, but it is a sharp edge.
 
 ## 10. The progress display
 
-`progress.py`, about 290 lines. One line per file, redrawn in place with ANSI
-cursor movement. It leans on `resources.py`, which uses psutil:
+`progress.py`. One line per file, redrawn in place with ANSI cursor movement.
+The resource line uses psutil (this code formerly lived in a separate
+`resources.py`, now merged in):
 
 ```
   [1/6] dataset_1.csv  [################----]   78%       200,000 rows      7s

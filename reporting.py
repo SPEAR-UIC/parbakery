@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Printing a description so a person can read it.
 
-Kept apart from the measuring so that how something is shown can change without
-touching what is measured. Covers both levels: one file's report, and the
-index over a whole directory of them."""
+Covers both levels: one file's report, and the index over a whole directory of
+them. The small number-to-text helpers live here too -- they were being written
+out a second time in three places.
+"""
 
 import datetime
 
-from formatting import describe_bytes, describe_number, truncate_end
 from settings import (
     CROISSANT_SUBDIRECTORY,
     DEFAULT_VALUES_SHOWN,
@@ -17,6 +17,56 @@ from settings import (
     TEXT_SUBDIRECTORY,
 )
 
+# --- turning numbers into text ---------------------------------------------
+
+BYTE_UNITS = ("B", "KB", "MB", "GB", "TB")
+
+
+def describe_bytes(count):
+    """A byte count as text: 26.5 MB."""
+    size = float(count)
+    for unit in BYTE_UNITS:
+        if size < 1024 or unit == BYTE_UNITS[-1]:
+            return f"{size:.1f} {unit}"
+        size /= 1024
+
+
+def describe_seconds(seconds):
+    """A duration as text, short enough for a table: 45s, 3m12s, 1h04m."""
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
+
+
+def describe_number(value):
+    """A number without inventing precision it does not have: 5 rather than 5.0."""
+    if value is None:
+        return "-"
+    if float(value).is_integer() and abs(value) < 2 ** 53:
+        return f"{int(value):,}"
+    return f"{value:,.6g}"
+
+
+def truncate_end(text, limit):
+    """Shorten from the right, for a value in a table cell.
+
+    textwrap.shorten does not fit: it cuts on word boundaries, so a value with
+    no spaces is kept whole or replaced entirely by the placeholder.
+    """
+    text = str(text)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def truncate_start(text, limit):
+    """Shorten from the left, for filenames, where the end is what identifies them."""
+    text = str(text)
+    return text if len(text) <= limit else "..." + text[-(limit - 3):]
+
+
+# --- the per-file report ----------------------------------------------------
 
 def print_identifier_report(result):
     """Show what might not be anonymised.

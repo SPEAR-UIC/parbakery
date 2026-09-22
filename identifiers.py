@@ -28,16 +28,10 @@ class IdentifierCheck:
 
     Runs inside the normal read, so it costs no extra pass over the file.
 
-    The idea needs nothing but the data itself: an ALCF username always contains
-    letters, while an anonymised id is a hash reduced to an integer, so it is all
-    digits. A column called "username" whose values are all digits has been
-    anonymised. The same column with letters in it has not.
-
-    Two kinds of column get looked at:
-
-      named      the column's NAME suggests it holds something identifying
-      paths      the values look like file paths, which can carry a username
-                 inside them even when the column name gives nothing away
+    The signal: an ALCF username always contains letters, while an anonymised id
+    is all digits (see NOTES.md). Two kinds of column get looked at: those whose
+    NAME suggests an identifier, and those whose values look like file paths,
+    which can carry a username inside them.
 
     This cannot tell you a file is safe to share. It tells you where to look.
     """
@@ -58,16 +52,11 @@ class IdentifierCheck:
         """Do these values look like file paths?
 
         A path is where a username hides without the column being called
-        anything suspicious -- "/home/chulwoo/run.py". Checked with startswith
-        rather than a pattern, because that is all "looks like a path" means
-        here.
+        anything suspicious -- "/home/chulwoo/run.py".
 
-        Only the first PATH_PROBE_VALUES values are looked at. This question is
-        asked about every column of every batch, and scanning entire columns to
-        answer it cost more than every other part of this check put together --
-        0.30s against 0.015s on a 66-column file. A column of paths shows paths
-        immediately; one that does not is not a column of paths. The full share
-        is still counted exactly, once a column is being tracked.
+        Only the first PATH_PROBE_VALUES are checked; this question is asked of
+        every column of every batch, and a full scan cost more than the rest of
+        the check put together (measured in NOTES.md).
         """
         return bool(values.head(PATH_PROBE_VALUES).str.startswith("/").any())
 
@@ -150,7 +139,3 @@ class IdentifierCheck:
                 "example": shape["example"],
             })
         return results
-
-
-# Files at or below this size are counted exactly rather than estimated:
-# reading 8 MB to count newlines takes a few hundredths of a second, and
