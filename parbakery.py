@@ -21,6 +21,7 @@ Usage:
     python3 parbakery.py ../copies_of_data --preview 10000
     python3 parbakery.py ../copies_of_data --full
     python3 parbakery.py ../copies_of_data --out somewhere_else
+    python3 parbakery.py ../copies_of_data @lustre.args
 """
 
 import argparse
@@ -29,6 +30,7 @@ import json
 import multiprocessing
 import os
 import queue as queue_module
+import shlex
 import shutil
 import sys
 import time
@@ -768,8 +770,23 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
     return results, other_files
 
 
+def read_argument_file_line(line):
+    """The flags on one line of an @ file, as they would be typed in a shell.
+
+    argparse's own reading takes each line as a single argument, so
+    "--out reports/" would arrive as one word and "# a note" as a flag. Split
+    like a shell instead: a line can hold a flag and its value, quotes keep
+    spaces in a value, and a # starts a comment.
+    """
+    return shlex.split(line, comments=True)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # Flags can also come from a file: `parbakery.py DIR @lustre.args`. Flags
+    # after it on the command line override the file's.
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     fromfile_prefix_chars="@")
+    parser.convert_arg_line_to_args = read_argument_file_line
     parser.add_argument(
         "directory", nargs="?", default=".",
         help="directory to document (default: the current directory)",

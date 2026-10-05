@@ -67,6 +67,25 @@ All options:
 
 `python3 parbakery.py --help` prints the same list.
 
+### Flags from a file
+
+Any of these, the directory included, can be kept in a file and read by
+putting `@` before its name:
+
+```
+python3 parbakery.py @examples/practice.args
+python3 parbakery.py /lustre/data @lustre.args --workers 8
+```
+
+Each line is split as a shell would split it: a flag and its value can share a
+line (`--out reports/`), quotes keep spaces in a value, and `#` starts a
+comment. Variables and `~` are not expanded, so write paths out in full;
+relative paths are relative to where you run from. When a flag appears twice,
+the later one wins, so a flag typed after the file overrides it.
+[`examples/practice.args`](examples/practice.args) is a working file to start
+from: a short preview of `../copies_of_data` into `practice_output/`, with the
+Lustre flags for a full run commented out.
+
 Measure a single file (the measurement core without the directory, worker,
 and Croissant layers):
 
@@ -235,4 +254,4 @@ is the reasoning: why it works this way, what was measured to decide that,
 and what was left out on purpose.
 
 Uncommitted state (see `.gitignore`): `__pycache__/`, `.pytest_cache/`,
-`parbake_output/`.
+`parbake_output/`, `practice_output/`.
