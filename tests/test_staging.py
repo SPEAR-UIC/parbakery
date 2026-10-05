@@ -11,7 +11,7 @@ import pytest
 
 from settings import DEFAULT_PREVIEW_ROWS, DEFAULT_VALUES_SHOWN, DEFAULT_VALUES_TRACKED
 from parbakery import document_directory
-from parbakery import StagingArea, staged_copy
+from staging import StagingArea, staged_copy
 
 
 def make_settings(preview_rows=DEFAULT_PREVIEW_ROWS):
@@ -238,7 +238,7 @@ def test_a_worker_takes_its_next_file_without_waiting_for_the_others(tmp_path):
     """
     from io import StringIO
 
-    from parbakery import run_in_parallel
+    from parbakery import Run, run_in_parallel
     from progress import ProgressDisplay
 
     source = tmp_path / "data"
@@ -257,8 +257,9 @@ def test_a_worker_takes_its_next_file_without_waiting_for_the_others(tmp_path):
                               stream=StringIO(), show_resources=False)
 
     with StagingArea(tmp_path / "scratch") as staging:
-        run_in_parallel(csv_files, tmp_path / "out", make_settings(preview_rows=None),
-                        workers=2, display=display, staging_root=staging.root)
+        run = Run(tmp_path / "out", make_settings(preview_rows=None),
+                  staging_root=staging.root)
+        run_in_parallel(csv_files, run, workers=2, display=display)
 
     finished = sorted((progress.finished_at, progress.name)
                       for progress in display.files if progress.finished_at)

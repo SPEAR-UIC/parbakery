@@ -41,6 +41,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from workers import run_pool, send, worker_count  # noqa: E402  (standard library only)
+
 # A line number in front of a record, as `cat -n` or `grep -n` adds when lines
 # are copied out of a terminal. Only recognised when a record follows it.
 LINE_NUMBER = re.compile(r"^[ \t]*\d+(?:\t|:| +)(?=\{)")
@@ -350,15 +353,15 @@ class QueueProgress:
     which makes the bar exactly as far along as the bytes are.
     """
 
-    def __init__(self, name, total_bytes, queue):
+    def __init__(self, name, total_bytes, messages):
         self.name = name
         self.total = total_bytes
         self.done = 0
         self.records = 0
-        self.queue = queue
+        self.messages = messages
         self.started_at = time.monotonic()
         self.last_sent = 0.0
-        queue.put(("start", name, 0, 0.0))
+        send(messages, name, "start")
 
     def advance(self, byte_count, records=0):
         self.done += byte_count
@@ -367,8 +370,8 @@ class QueueProgress:
         if now - self.last_sent >= Progress.REDRAW_SECONDS and self.done and self.records:
             self.last_sent = now
             estimate = max(self.records, int(self.records * self.total / self.done))
-            self.queue.put(("estimate", self.name, estimate, 0.0))
-            self.queue.put(("progress", self.name, self.records, now - self.started_at))
+            send(self.messages, self.name, "estimate", estimate)
+            send(self.messages, self.name, "progress", self.records, now - self.started_at)
 
     def finish(self):
         pass
@@ -555,76 +558,28 @@ def find_sources(paths: Iterable[Path]) -> Tuple[List[Path], List[Tuple[Path, st
     return sources, skipped
 
 
-def _parse_in_worker(job):
-    """Parse one file in a worker process, reporting progress over the queue."""
-    source, out_directory, queue = job
+def _parse_in_worker(job, messages):
+    source, out_directory = job
     started = time.monotonic()
-    progress = QueueProgress(source.name, source.stat().st_size, queue)
+    progress = QueueProgress(source.name, source.stat().st_size, messages)
     summary = parse_file(source, out_directory, progress=progress)
-    queue.put(("finished", source.name, summary, time.monotonic() - started))
+    send(messages, source.name, "finished", {
+        "state": "done", "rows_read": summary.records,
+        "seconds": time.monotonic() - started,
+        "note": f"{sum(summary.problems.values()):,} problem(s)"})
     return summary
 
 
-def _apply(display, message):
-    """Fold one worker message into parbakery's display."""
-    kind, name, payload, seconds = message
-    if kind == "start":
-        display.update(name, state="reading")
-    elif kind == "estimate":
-        display.update(name, estimated_rows=payload)
-    elif kind == "progress":
-        display.update(name, state="reading", rows_read=payload, seconds=seconds)
-    elif kind == "finished":
-        problems = sum(payload.problems.values())
-        display.update(name, state="done", rows_read=payload.records, seconds=seconds,
-                       note=f"{problems:,} problem(s)")
-
-
 def parse_in_parallel(jobs: List[Tuple[Path, Path]], workers=None) -> List[Summary]:
-    """Parse several files at once, one worker process per file.
-
-    The parts come from parbakery.py rather than being written again: how many
-    workers to start, the start method that avoids forking a process with threads
-    in it, and the one-line-per-file display. They are imported here and not at
-    the top of the module, so worker processes -- which import this module --
-    do not import parbake, and pandas with it.
-
-    No fault tolerance, checkpointing or restarting: an exception in a worker is
-    raised here and ends the run.
-    """
-    import queue as queue_module
-    from concurrent.futures import ProcessPoolExecutor
-
-    parbake = str(Path(__file__).resolve().parent.parent)
-    if parbake not in sys.path:
-        sys.path.insert(0, parbake)
-    from parbakery import _pool_context, worker_count
-    from progress import ProgressDisplay
+    """Parse several files at once, one worker process per file, on parbake's
+    display. An exception in any worker ends the run."""
+    from progress import ProgressDisplay     # psutil; not needed for one file
 
     count = worker_count(workers, len(jobs))
     display = ProgressDisplay([source.name for source, _ in jobs], workers=count)
-    context = _pool_context()
-
-    def drain(queue):
-        while True:
-            try:
-                _apply(display, queue.get_nowait())
-            except queue_module.Empty:
-                return
-
-    with context.Manager() as manager:
-        queue = manager.Queue()
-        with ProcessPoolExecutor(max_workers=count, mp_context=context) as pool:
-            futures = [pool.submit(_parse_in_worker, (source, out_directory, queue))
-                       for source, out_directory in jobs]
-            while not all(future.done() for future in futures):
-                drain(queue)
-                display.draw()
-                time.sleep(0.05)
-            drain(queue)
-            summaries = [future.result() for future in futures]
+    futures = run_pool(_parse_in_worker, jobs, count, display)
     display.finish()
-    return summaries
+    return [future.result() for future in futures]
 
 
 def main(argv=None):

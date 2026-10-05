@@ -67,7 +67,7 @@ Several files are parsed side by side, one worker process per file. Each file is
 independent, so this changes nothing in the output: it is byte for byte what
 parsing them one at a time writes.
 
-The parts are parbakery.py's: the default worker count (up to 8, capped by CPU
+The parts are parbake's `workers.py`: the default worker count (up to 8, capped by CPU
 count and file count), the process start method, and the progress display. Set
 the count with `--workers N`.
 
@@ -87,7 +87,7 @@ One file draws a single bar on stderr, measured in bytes read:
 
     [########------------]  42%   10,512 records
 
-Several files use parbakery.py's display, one line per file plus workers,
+Several files use parbake's progress display, one line per file plus workers,
 memory and CPU:
 
     8 worker(s)  |  232.8 MB in use  |    ?   of 16 cores busy
