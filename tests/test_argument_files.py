@@ -1,14 +1,11 @@
-"""Tests for reading flags from an @ file (read_argument_file_line in parbakery.py)."""
+"""Tests for reading flags from an @ file (arguments.read_argument_file_line)."""
 
-import argparse
-
-from parbakery import read_argument_file_line
+from arguments import make_parser as make_argument_parser
+from arguments import read_argument_file_line
 
 
 def make_parser():
-    """A parser set up the way parbakery.py's main() sets up its own."""
-    parser = argparse.ArgumentParser(fromfile_prefix_chars="@")
-    parser.convert_arg_line_to_args = read_argument_file_line
+    parser = make_argument_parser("test")
     parser.add_argument("directory", nargs="?", default=".")
     parser.add_argument("--out")
     parser.add_argument("--workers", type=int)

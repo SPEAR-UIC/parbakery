@@ -235,7 +235,11 @@ straight reads; the Croissant is tested by rendering it and, where
 
 | file | role |
 |---|---|
-| `parbakery.py` | scan a directory, run workers, write the index; staging and skip-existing live here too |
+| `parbakery.py` | scan a directory, describe each CSV, write the index; the command line |
+| `workers.py` | worker processes and their progress messages, shared by every tool here |
+| `staging.py` | local copies for `--batch-local-copies` |
+| `previous_run.py` | `--skip-existing`: what a previous run left, read back |
+| `arguments.py` | flags shared by the tools, and `@` files |
 | `describe_csv.py` | measure one CSV; standalone entry point |
 | `measuring.py` | `ColumnSummary`, the per-column accumulators |
 | `identifiers.py` | the un-anonymised data check |
@@ -247,6 +251,7 @@ straight reads; the Croissant is tested by rendering it and, where
 | `progress.py` | terminal display for a parallel run, with memory and CPU (psutil) |
 | `settings.py` | every constant, plus the Python version check |
 | `parsing_tools/pod_logs.py` | Kubernetes pod logs to a table |
+| `utilities/unique_extractor.py` | distinct values of one column across a directory; `dedupe_values.py` reduces them |
 | `skills/reading-croissant-datasets/` | instructions for reading a Croissant with its data |
 
 `docs/` holds pipeline diagrams and a pointer to the design notes. `NOTES.md`

@@ -118,6 +118,15 @@ CHECKPOINT_EVERY_ROWS = 1_000_000
 CHECKPOINT_DIRECTORY_NAME = ".parbake_checkpoints"
 
 
+# --- running in parallel ---------------------------------------------------
+
+# Workers when --workers is not given, before capping by CPU and file count.
+DEFAULT_WORKER_LIMIT = 8
+
+# How often the parent checks on workers and redraws.
+POLL_SECONDS = 0.05
+
+
 # --- copying files to local disk before reading them ----------------------
 
 # Prefix for the temporary directory each run copies into. Why copying exists at

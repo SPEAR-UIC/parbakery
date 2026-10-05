@@ -36,6 +36,16 @@ def matched_csv_suffix(path):
     return ""
 
 
+def find_files(directory):
+    """(CSV files, other files) directly inside `directory`, sorted by name.
+    Subdirectories are not entered."""
+    csv_files, other_files = [], []
+    for entry in sorted(directory.iterdir()):
+        if entry.is_file():
+            (csv_files if matched_csv_suffix(entry) else other_files).append(entry)
+    return csv_files, other_files
+
+
 def dataset_stem(path):
     """The name without its extensions: jobs.csv.gz -> jobs."""
     path = Path(path)

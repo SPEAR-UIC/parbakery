@@ -12,6 +12,23 @@ from settings import (
 )
 
 
+def is_all_empty(rows_seen, empty_count):
+    return rows_seen > 0 and empty_count == rows_seen
+
+
+def holds_one_value(rows_seen, commonest_count):
+    """One value covers all rows but a small margin, blanks included."""
+    return rows_seen > 0 and commonest_count / rows_seen >= SINGLE_VALUE_THRESHOLD
+
+
+def quiet_columns(columns):
+    """(empty, constant) column names, from as_dict() measurements by name."""
+    empty = [name for name, column in columns.items() if column["is_all_empty"]]
+    constant = [name for name, column in columns.items()
+                if column["holds_one_value"] and not column["is_all_empty"]]
+    return empty, constant
+
+
 class ColumnSummary:
     """Everything measured about a single column, folded in one batch at a time.
 
@@ -153,8 +170,7 @@ class ColumnSummary:
 
     @property
     def is_all_empty(self):
-        """Every row of this column is blank."""
-        return self.rows_seen > 0 and self.empty_count == self.rows_seen
+        return is_all_empty(self.rows_seen, self.empty_count)
 
     @property
     def single_value_share(self):

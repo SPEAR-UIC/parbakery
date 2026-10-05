@@ -9,13 +9,9 @@ import json
 
 import pytest
 
-from parbakery import (
-    already_documented,
-    build_index,
-    document_directory,
-    expected_outputs,
-    outcome_from_previous_run,
-)
+from parbakery import document_directory
+from previous_run import already_documented, expected_outputs, outcome_from_previous_run
+from reporting import build_index
 from settings import (
     DEFAULT_VALUES_SHOWN,
     DEFAULT_VALUES_TRACKED,

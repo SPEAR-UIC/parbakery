@@ -48,6 +48,9 @@ parbakery.py                   scan a directory, describe every CSV in it
        └─ ColumnSummary        per-column accumulators
   ├─ parbaked_croissant.py     build the par-baked Croissant
   │    └─ croissant_to_md.py   render its Markdown (your existing renderer)
+  ├─ workers.py                worker processes and their progress messages
+  ├─ staging.py                local copies (--batch-local-copies)
+  ├─ previous_run.py           --skip-existing
   └─ progress.py               terminal display for a parallel run
 ```
 
