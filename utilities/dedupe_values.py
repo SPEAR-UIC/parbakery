@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Reduce unique_extractor.py's output to each value once.
+"""Reduce unique_extractor.py's output to each value once, sorted.
 
-    python3 utilities/dedupe_values.py usernames.csv --out usernames_unique.csv
+    python3 utilities/dedupe_values.py values.csv [--out unique.csv]
 
-Reads the one-column CSV, keeps each value once, and writes them sorted, in
-the same format. Without --out the values go to stdout.
-
-Read with the csv module rather than `sort -u`, because a value can hold a
-newline, and line tools would split it in two. Every distinct value is held
-in memory at once.
+Read as CSV, not with sort -u, since a value may hold a newline. Every
+distinct value is held in memory.
 """
 
 import argparse
 import csv
 import sys
+from contextlib import nullcontext
 
 
 def main():
@@ -25,24 +22,20 @@ def main():
     with open(arguments.values_csv, newline="", encoding="utf-8") as source:
         reader = csv.reader(source)
         header = next(reader)
-        rows_read = 0
-        values = set()
+        values, rows_read = set(), 0
         for row in reader:
             values.add(row[0])
             rows_read += 1
+    distinct = sorted(values)
 
-    if arguments.out:
-        output = open(arguments.out, "w", newline="", encoding="utf-8")
-    else:
-        output = sys.stdout
-    writer = csv.writer(output)
-    writer.writerow(header)
-    writer.writerows([value] for value in sorted(values))
-    if arguments.out:
-        output.close()
-
-    # To stderr, so it never mixes into values written to stdout.
-    print(f"{rows_read:,} value(s) read, {len(values):,} distinct", file=sys.stderr)
+    output = (open(arguments.out, "w", newline="", encoding="utf-8") if arguments.out
+              else nullcontext(sys.stdout))
+    with output as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows([value] for value in distinct)
+    # stderr, so the count never mixes into values on stdout.
+    print(f"{rows_read:,} value(s) read, {len(distinct):,} distinct", file=sys.stderr)
 
 
 if __name__ == "__main__":

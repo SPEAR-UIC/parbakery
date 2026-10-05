@@ -357,12 +357,8 @@ import bz2 as _bz2      # noqa: E402
 import gzip as _gzip    # noqa: E402
 import lzma as _lzma    # noqa: E402
 
-from sources import (  # noqa: E402
-    compression_of,
-    dataset_stem,
-    estimate_row_count,
-    matched_csv_suffix,
-)
+from settings import COMPRESSION_SUFFIXES  # noqa: E402
+from sources import dataset_stem, estimate_row_count, matched_csv_suffix, suffix_of  # noqa: E402
 
 
 @pytest.fixture
@@ -407,11 +403,11 @@ def test_the_stem_drops_both_extensions(name, expected):
 
 
 @pytest.mark.parametrize("name, expected", [
-    ("jobs.csv", None), ("jobs.csv.gz", "gzip"),
-    ("jobs.csv.bz2", "bz2"), ("jobs.csv.xz", "xz"),
+    ("jobs.csv", ""), ("jobs.csv.gz", ".gz"),
+    ("jobs.csv.bz2", ".bz2"), ("jobs.CSV.XZ", ".xz"),
 ])
 def test_compression_is_recognised(name, expected):
-    assert compression_of(Path(name)) == expected
+    assert suffix_of(Path(name), COMPRESSION_SUFFIXES) == expected
 
 
 @pytest.mark.parametrize("kind", ["gz", "bz2", "xz"])

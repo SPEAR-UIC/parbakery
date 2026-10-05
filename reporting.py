@@ -1,10 +1,4 @@
-#!/usr/bin/env python3
-"""Printing a description so a person can read it.
-
-Covers both levels: one file's report, and the index over a whole directory of
-them. The small number-to-text helpers live here too -- they were being written
-out a second time in three places.
-"""
+"""Text for people: one file's report, the directory index, and number formats."""
 
 import datetime
 
@@ -17,13 +11,10 @@ from settings import (
     TEXT_SUBDIRECTORY,
 )
 
-# --- turning numbers into text ---------------------------------------------
-
 BYTE_UNITS = ("B", "KB", "MB", "GB", "TB")
 
 
 def describe_bytes(count):
-    """A byte count as text: 26.5 MB."""
     size = float(count)
     for unit in BYTE_UNITS:
         if size < 1024 or unit == BYTE_UNITS[-1]:
@@ -32,7 +23,7 @@ def describe_bytes(count):
 
 
 def describe_seconds(seconds):
-    """A duration as text, short enough for a table: 45s, 3m12s, 1h04m."""
+    """Short enough for a table: 45s, 3m12s, 1h04m."""
     seconds = int(seconds)
     if seconds < 60:
         return f"{seconds}s"
@@ -42,7 +33,7 @@ def describe_seconds(seconds):
 
 
 def describe_number(value):
-    """A number without inventing precision it does not have: 5 rather than 5.0."""
+    """No invented precision: 5, not 5.0."""
     if value is None:
         return "-"
     if float(value).is_integer() and abs(value) < 2 ** 53:
@@ -51,42 +42,37 @@ def describe_number(value):
 
 
 def truncate_end(text, limit):
-    """Shorten from the right, for a value in a table cell.
-
-    textwrap.shorten does not fit: it cuts on word boundaries, so a value with
-    no spaces is kept whole or replaced entirely by the placeholder.
-    """
+    # Not textwrap.shorten: it cuts at spaces, and most values have none.
     text = str(text)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def truncate_start(text, limit):
-    """Shorten from the left, for filenames, where the end is what identifies them."""
+    """For filenames, where the end is what identifies them."""
     text = str(text)
     return text if len(text) <= limit else "..." + text[-(limit - 3):]
 
 
-# --- the per-file report ----------------------------------------------------
+# --- one file's report ---
+
+def print_header(header):
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+
 
 def print_identifier_report(result):
-    """Show what might not be anonymised.
-
-    This never says a file is safe. It says what was looked at and what was
-    seen; whether the file can be shared is a person's decision.
-    """
+    # Says what was seen, never that a file is safe.
     report = result["identifiers"]
     if not report["checked"]:
         return
-
     concerns = report["columns_of_concern"]
     if not concerns:
         print("\n  no columns matched the watch list and none look like paths")
         return
 
     print("\n  COLUMNS WORTH CHECKING BEFORE SHARING")
-    name_width = max(len(entry["column_name"]) for entry in concerns)
+    width = max(len(entry["column_name"]) for entry in concerns)
     for entry in concerns:
-        print(f"    {entry['column_name']:<{name_width}}  {entry['verdict']}")
         detail = []
         if entry["watched_by_name"]:
             detail.append(f"name matched: {', '.join(entry['matched_words'])}")
@@ -94,152 +80,177 @@ def print_identifier_report(result):
             detail.append(f"{1 - entry['all_digit_share']:.0%} of values contain letters")
         if entry["path_like_share"] > 0:
             detail.append(f"{entry['path_like_share']:.0%} look like paths")
-        print(f"    {'':<{name_width}}  {'; '.join(detail)}")
-        print(f"    {'':<{name_width}}  e.g. {entry['example'][:60]!r}")
+        print(f"    {entry['column_name']:<{width}}  {entry['verdict']}")
+        print(f"    {'':<{width}}  {'; '.join(detail)}")
+        print(f"    {'':<{width}}  e.g. {entry['example'][:60]!r}")
 
 
-def print_report(result, values_shown=DEFAULT_VALUES_SHOWN):
-    """Print the summary as a table, then per-column detail."""
-    file_details = result["file"]
-    summaries = result["_summaries"]
+def distinct_text(summary, suffix="+"):
+    # Past --values-tracked the count is a floor.
+    count = f"{summary.distinct_count:,}"
+    return count + suffix if summary.stopped_tracking_new_values else count
 
-    print(f"\n{file_details['path']}")
-    print(f"  {describe_bytes(file_details['size_in_bytes'])} on disk"
-          f"  |  {file_details['column_count']} columns"
-          f"  |  {file_details['rows_read']:,} rows read"
-          f"  |  {file_details['seconds_taken']}s")
-    print(f"  {file_details['scope']}")
 
-    print_identifier_report(result)
-
-    # One row per column. The columns of this table are the measurements most
-    # likely to make you stop and look closer.
-    name_width = max(len(name) for name in summaries)
-    header = (
-        f"  {'column':<{name_width}}  {'empty':>9}  {'NA-ish':>7}  {'distinct':>9}"
-        f"  {'shortest':>8}  {'longest':>7}  {'most common value':<30}  {'share':>6}"
-    )
+def print_column_table(summaries, width):
     print()
-    print(header)
-    print("  " + "-" * (len(header) - 2))
+    print_header(f"  {'column':<{width}}  {'empty':>9}  {'NA-ish':>7}  {'distinct':>9}"
+                 f"  {'shortest':>8}  {'longest':>7}  {'most common value':<30}  {'share':>6}")
+    for summary in summaries:
+        top_text, share_text = "-", "-"
+        if summary.value_counts:
+            value, count = summary.most_common(1)[0]
+            filled = summary.filled_in_count
+            top_text = truncate_end(repr(value), 28)
+            share_text = f"{count / filled if filled else 0:>5.1%}"
+        print(f"  {summary.column_name:<{width}}"
+              f"  {summary.empty_count:>9,}"
+              f"  {summary.null_like_text_count:>7,}"
+              f"  {distinct_text(summary):>9}"
+              f"  {str(summary.shortest_value_length or '-'):>8}"
+              f"  {str(summary.longest_value_length or '-'):>7}"
+              f"  {top_text:<30}"
+              f"  {share_text:>6}")
 
-    for summary in summaries.values():
-        top = summary.most_common(1)
-        if top:
-            top_value, top_count = top[0]
-            share = top_count / summary.filled_in_count if summary.filled_in_count else 0
-            top_text = truncate_end(repr(top_value), 28)
-            share_text = f"{share:>5.1%}"
-        else:
-            top_text, share_text = "-", "-"
 
-        distinct = f"{summary.distinct_count:,}"
-        if summary.stopped_tracking_new_values:
-            distinct = f"{summary.distinct_count:,}+"   # a floor, not a total
+def print_quiet_columns(summaries):
+    empty = [s for s in summaries if s.is_all_empty]
+    constant = [s for s in summaries if s.holds_one_value and not s.is_all_empty]
+    if not empty and not constant:
+        return
+    print("\n  COLUMNS CARRYING NO INFORMATION")
+    if empty:
+        print(f"\n    empty in every row ({len(empty)})")
+        for summary in empty:
+            print(f"      {summary.column_name}")
+    if constant:
+        print(f"\n    one value covers at least {SINGLE_VALUE_THRESHOLD:.0%} of rows "
+              f"({len(constant)})")
+        width = max(len(s.column_name) for s in constant)
+        for summary in constant:
+            value, count = summary.most_common(1)[0]
+            # A count, not a share: 2 rows in 39,432 would round to 0.0%.
+            differ = summary.rows_seen - count
+            note = f"   ({differ:,} of {summary.rows_seen:,} rows differ)" if differ else ""
+            print(f"      {summary.column_name:<{width}}  {truncate_end(repr(value), 30):<32}"
+                  f"{summary.single_value_share:>6.1%}{note}")
 
-        print(
-            f"  {summary.column_name:<{name_width}}"
-            f"  {summary.empty_count:>9,}"
-            f"  {summary.null_like_text_count:>7,}"
-            f"  {distinct:>9}"
-            f"  {str(summary.shortest_value_length or '-'):>8}"
-            f"  {str(summary.longest_value_length or '-'):>7}"
-            f"  {top_text:<30}"
-            f"  {share_text:>6}"
-        )
 
-    # Columns that carry no information. Worth seeing together, because a
-    # column that is empty or always the same is usually either a field the
-    # export never populated or one that does not apply to this machine.
-    empty_columns = [s for s in summaries.values() if s.is_all_empty]
-    constant_columns = [s for s in summaries.values()
-                        if s.holds_one_value and not s.is_all_empty]
+def print_numbers(summaries, width):
+    numeric = [s for s in summaries if s.number_count]
+    if not numeric:
+        return
+    print("\n  numbers")
+    print_header(f"  {'column':<{width}}  {'numbers':>12}  {'not numbers':>12}"
+                 f"  {'smallest':>16}  {'largest':>16}")
+    for summary in numeric:
+        print(f"  {summary.column_name:<{width}}"
+              f"  {summary.number_count:>12,}"
+              f"  {summary.not_a_number_count:>12,}"
+              f"  {describe_number(summary.smallest_number):>16}"
+              f"  {describe_number(summary.largest_number):>16}")
 
-    if empty_columns or constant_columns:
-        print("\n  COLUMNS CARRYING NO INFORMATION")
-        if empty_columns:
-            print(f"\n    empty in every row ({len(empty_columns)})")
-            for summary in empty_columns:
-                print(f"      {summary.column_name}")
-        if constant_columns:
-            print(f"\n    one value covers at least "
-                  f"{SINGLE_VALUE_THRESHOLD:.0%} of rows ({len(constant_columns)})")
-            width = max(len(s.column_name) for s in constant_columns)
-            for summary in constant_columns:
-                value, count = summary.most_common(1)[0]
-                # A count, not a percentage: a column with 2 odd rows in 39,432
-                # rounds to "0.00% is something else", which reads as nonsense.
-                other_rows = summary.rows_seen - count
-                note = "" if other_rows == 0 else (
-                    f"   ({other_rows:,} of {summary.rows_seen:,} rows differ)"
-                )
-                print(f"      {summary.column_name:<{width}}  "
-                      f"{truncate_end(repr(value), 30):<32}"
-                      f"{summary.single_value_share:>6.1%}{note}")
 
-    # Numbers, for the columns that have any.
-    numeric_summaries = [s for s in summaries.values() if s.number_count]
-    if numeric_summaries:
-        print(f"\n  numbers")
-        header = (
-            f"  {'column':<{name_width}}  {'numbers':>12}  {'not numbers':>12}"
-            f"  {'smallest':>16}  {'largest':>16}"
-        )
-        print(header)
-        print("  " + "-" * (len(header) - 2))
-        for summary in numeric_summaries:
-            print(
-                f"  {summary.column_name:<{name_width}}"
-                f"  {summary.number_count:>12,}"
-                f"  {summary.not_a_number_count:>12,}"
-                f"  {describe_number(summary.smallest_number):>16}"
-                f"  {describe_number(summary.largest_number):>16}"
-            )
+def print_value_lists(summaries, values_shown):
+    """The commonest values per column, where the list says something.
 
-    # The values themselves -- but only where the list actually says something.
+    A list covering under MINIMUM_LISTING_COVERAGE of rows samples a long
+    tail, so it is replaced by one line.
+    """
     print(f"\n  most common values (up to {values_shown} per column)")
     suppressed = []
-    for summary in summaries.values():
+    for summary in summaries:
         if not summary.value_counts:
-            print(f"\n    {summary.column_name}: (no values -- every row was empty)")
+            print(f"\n    {summary.column_name}: (no values; every row was empty)")
             continue
-
-        distinct_note = (
-            f"{summary.distinct_count:,} or more distinct"
-            if summary.stopped_tracking_new_values
-            else f"{summary.distinct_count:,} distinct"
-        )
+        distinct = f"{distinct_text(summary, ' or more')} distinct"
         shown = summary.most_common(values_shown)
         coverage = summary.share_covered_by(shown)
-
+        filled = summary.filled_in_count
         if coverage < MINIMUM_LISTING_COVERAGE:
-            # A long tail. Printing twenty of its values would be a sample of
-            # noise, so say what the list would have shown instead.
-            top_value, top_count = shown[0]
-            top_share = top_count / summary.filled_in_count
+            value, count = shown[0]
             suppressed.append(
-                f"    {summary.column_name}  ({distinct_note}) -- list suppressed, "
+                f"    {summary.column_name}  ({distinct}): list suppressed, "
                 f"top {len(shown)} cover only {coverage:.1%} of rows; "
-                f"most common {truncate_end(repr(top_value), 30)} at {top_share:.1%}"
-            )
+                f"most common {truncate_end(repr(value), 30)} at {count / filled:.1%}")
             continue
-
-        print(f"\n    {summary.column_name}  ({distinct_note})")
+        print(f"\n    {summary.column_name}  ({distinct})")
         for value, count in shown:
-            share = count / summary.filled_in_count if summary.filled_in_count else 0
+            share = count / filled if filled else 0
             print(f"      {truncate_end(repr(value), 40):<42} {count:>12,}  {share:>6.1%}")
 
     if suppressed:
         print(f"\n  columns whose values do not repeat enough to list "
               f"(under {MINIMUM_LISTING_COVERAGE:.0%} coverage)")
-        for line in suppressed:
-            print(line)
+        print("\n".join(suppressed))
+
+
+def print_report(result, values_shown=DEFAULT_VALUES_SHOWN):
+    details = result["file"]
+    summaries = list(result["_summaries"].values())
+    width = max(len(summary.column_name) for summary in summaries)
+
+    print(f"\n{details['path']}")
+    print(f"  {describe_bytes(details['size_in_bytes'])} on disk"
+          f"  |  {details['column_count']} columns"
+          f"  |  {details['rows_read']:,} rows read"
+          f"  |  {details['seconds_taken']}s")
+    print(f"  {details['scope']}")
+    print_identifier_report(result)
+    print_column_table(summaries, width)
+    print_quiet_columns(summaries)
+    print_numbers(summaries, width)
+    print_value_lists(summaries, values_shown)
+
+
+# --- the directory index ---
+
+def index_entry(outcome):
+    """One CSV's lines in DIRECTORY_DOCUMENTATION.txt."""
+    lines = [f"  {outcome['file'].name}  ({describe_bytes(outcome['file'].stat().st_size)})"]
+    if not outcome["ok"]:
+        lines.append(f"      COULD NOT READ: {outcome['problem']}")
+        lines.append(f"      details in {outcome['report_path'].name}")
+        return lines
+
+    if outcome.get("skipped"):
+        lines.append(f"      SKIPPED: already documented. {outcome['rows_read']:,} rows, "
+                     f"{outcome['column_count']} columns, from the previous run "
+                     f"({outcome['scope']})")
+    else:
+        lines.append(f"      {outcome['rows_read']:,} rows read, "
+                     f"{outcome['column_count']} columns, {outcome['seconds']}s, "
+                     f"{outcome['scope']}")
+
+    if outcome["columns_to_check"]:
+        lines.append(f"      check before sharing: {', '.join(outcome['columns_to_check'])}")
+    elif outcome.get("check_results_unknown"):
+        # Silence would read as "nothing to check".
+        lines.append("      check before sharing: NOT KNOWN; the previous run did not "
+                     "record it. Rerun this file without --skip-existing to find out.")
+    if outcome["empty_columns"]:
+        lines.append(f"      empty in every row ({len(outcome['empty_columns'])}): "
+                     f"{', '.join(outcome['empty_columns'])}")
+    if outcome["constant_columns"]:
+        lines.append(f"      one value covers {SINGLE_VALUE_THRESHOLD:.0%}+ of rows "
+                     f"({len(outcome['constant_columns'])}): "
+                     f"{', '.join(outcome['constant_columns'])}")
+
+    lines.append(f"      described in {TEXT_SUBDIRECTORY}/{outcome['report_path'].name}")
+    if outcome.get("croissant_path"):
+        lines.append(f"      par-baked croissant: {CROISSANT_SUBDIRECTORY}/"
+                     f"{outcome['croissant_path'].name}, NOT REVIEWED, fails validation "
+                     "on purpose")
+        if outcome.get("markdown_path"):
+            lines.append(f"      rendered as: {MARKDOWN_SUBDIRECTORY}/"
+                         f"{outcome['markdown_path'].name}")
+    if outcome.get("croissant_problem"):
+        lines.append(f"      croissant NOT written: {outcome['croissant_problem']}")
+    return lines
 
 
 def build_index(directory_to_scan, results, other_files, settings):
-    """Build the text of DIRECTORY_DOCUMENTATION.txt."""
+    """The text of DIRECTORY_DOCUMENTATION.txt."""
     scanned_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-
     lines = [
         "# DIRECTORY DOCUMENTATION",
         "",
@@ -248,82 +259,14 @@ def build_index(directory_to_scan, results, other_files, settings):
         f"Read:              {settings['scope_description']}",
         "",
         f"# CSV files ({len(results)})",
-        "",
     ]
-
-    if not results:
-        lines.append("  (none)")
     for outcome in results:
-        name = outcome["file"].name
-        size = describe_bytes(outcome["file"].stat().st_size)
-        # Each file's entry runs to several lines, so they need separating or
-        # one file's detail reads as the next file's heading.
-        if lines[-1] != "":
-            lines.append("")
-        if not outcome["ok"]:
-            lines.append(f"  {name}  ({size})")
-            lines.append(f"      COULD NOT READ: {outcome['problem']}")
-            lines.append(f"      details in {outcome['report_path'].name}")
-            continue
-        lines.append(f"  {name}  ({size})")
-        if outcome.get("skipped"):
-            # Not re-read this run, so there is no timing to report and the
-            # figures below come from whenever it was last read.
-            lines.append(
-                f"      SKIPPED -- already documented. {outcome['rows_read']:,} rows, "
-                f"{outcome['column_count']} columns, from the previous run "
-                f"({outcome['scope']})"
-            )
-        else:
-            lines.append(
-                f"      {outcome['rows_read']:,} rows read, {outcome['column_count']} columns"
-                f", {outcome['seconds']}s -- {outcome['scope']}"
-            )
-        if outcome["columns_to_check"]:
-            lines.append(
-                f"      check before sharing: {', '.join(outcome['columns_to_check'])}"
-            )
-        elif outcome.get("check_results_unknown"):
-            # Saying nothing here would read as "nothing to check". This tool
-            # flags and never certifies, so an unknown has to say so out loud.
-            lines.append(
-                "      check before sharing: NOT KNOWN -- the previous run did not "
-                "record it. Rerun this file without --skip-existing to find out."
-            )
-        if outcome["empty_columns"]:
-            lines.append(
-                f"      empty in every row ({len(outcome['empty_columns'])}): "
-                f"{', '.join(outcome['empty_columns'])}"
-            )
-        if outcome["constant_columns"]:
-            lines.append(
-                f"      one value covers 99%+ of rows "
-                f"({len(outcome['constant_columns'])}): "
-                f"{', '.join(outcome['constant_columns'])}"
-            )
-        lines.append(
-            f"      described in {TEXT_SUBDIRECTORY}/{outcome['report_path'].name}")
-        if outcome.get("croissant_path"):
-            lines.append(
-                f"      par-baked croissant: {CROISSANT_SUBDIRECTORY}/"
-                f"{outcome['croissant_path'].name}"
-                f" -- NOT REVIEWED, fails validation on purpose"
-            )
-            if outcome.get("markdown_path"):
-                lines.append(
-                    f"      rendered as: {MARKDOWN_SUBDIRECTORY}/"
-                    f"{outcome['markdown_path'].name}")
-        if outcome.get("croissant_problem"):
-            lines.append(f"      croissant NOT written: {outcome['croissant_problem']}")
-    lines.append("")
+        lines += [""] + index_entry(outcome)
+    if not results:
+        lines += ["", "  (none)"]
 
-    lines.append(f"# Other files, not examined ({len(other_files)})")
+    lines += ["", f"# Other files, not examined ({len(other_files)})", ""]
+    lines += [f"  {other.name}  ({describe_bytes(other.stat().st_size)})"
+              for other in other_files] or ["  (none)"]
     lines.append("")
-    if other_files:
-        for other_file in other_files:
-            lines.append(f"  {other_file.name}  ({describe_bytes(other_file.stat().st_size)})")
-    else:
-        lines.append("  (none)")
-    lines.append("")
-
     return "\n".join(lines)

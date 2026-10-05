@@ -1,31 +1,11 @@
 #!/usr/bin/env python3
 """Parse Kubernetes pod logs, one JSON record per line, into a table.
 
-Each line is one container log record as collected on a Kubernetes node: the
-container's output in `log`, the container runtime's framing around it (`time`,
-`stream`, and `_p`, which is F for a complete line and P for a fragment of a long
-one), and the pod's metadata (`namespace`, `pod`, `container`, `node_name`,
-`filename`). The application's own line inside `log` is usually a timestamp, a
-level, a message and a trailing JSON object of context.
-
-This splits all of that into one row per record, with one column per field.
-
-Usage:
     python3 pod_logs.py export.txt                  # export.parsed.jsonl and .csv
-    python3 pod_logs.py export.txt --out parsed/
-    python3 pod_logs.py exports/ --out parsed/      # every export in a directory
-    python3 pod_logs.py a.txt b.txt exports/ --out parsed/
-    python3 pod_logs.py exports/ --out parsed/ --workers 4
+    python3 pod_logs.py exports/ a.txt --out parsed/ --workers 4
 
-Several files are parsed side by side, one worker process per file, using
-parbakery.py's worker count, process start method and progress display. There
-is no fault tolerance: an error in any file stops the run.
-
-Values are kept as the text they were written as; nothing is converted. The CSV
-can be read by parbakery.py.
-
-Python 3.8 or newer. One file needs only the standard library; several use
-parbake's progress display, which needs psutil, as parbake does.
+One row per record: the runtime's fields, the pod metadata, and the parts of
+the application's own log line. Values stay as written. See README.md.
 """
 
 from __future__ import annotations
@@ -42,18 +22,17 @@ from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from workers import run_pool, send, worker_count  # noqa: E402  (standard library only)
+from arguments import add_workers  # noqa: E402  (standard library only)
+from workers import run_pool, send, worker_count  # noqa: E402
 
-# A line number in front of a record, as `cat -n` or `grep -n` adds when lines
-# are copied out of a terminal. Only recognised when a record follows it.
+# A line number from cat -n or grep -n, only when a record follows it.
 LINE_NUMBER = re.compile(r"^[ \t]*\d+(?:\t|:| +)(?=\{)")
 
 
-# --- records ---------------------------------------------------------------
+# --- records ---
 
 @dataclass
 class Record:
-    """One log record, from its line to the fields it holds."""
 
     line: int
     text: str
@@ -74,7 +53,7 @@ def read_records(lines: Iterable[str]) -> Iterator[Record]:
 
 
 def parse_outer(record: Record) -> None:
-    """Parse the record's JSON, keeping every number as the text it was written as."""
+    """Numbers are kept as the text they were written as."""
     try:
         value = json.loads(record.text, parse_float=str, parse_int=str)
     except json.JSONDecodeError as problem:
@@ -86,15 +65,11 @@ def parse_outer(record: Record) -> None:
     record.fields = value
 
 
-# --- fragments -------------------------------------------------------------
+# --- fragments ---
 
 def join_partials(records: Iterable[Record]) -> Iterator[Record]:
-    """Reassemble log lines the container runtime split into fragments.
-
-    A line longer than the runtime's buffer arrives as records with `_p` set to P,
-    followed by one with F. Fragments are held per source and stream, because
-    records from different containers interleave, and joined into the F record.
-    """
+    """Join lines the runtime split: records with _p P, then one with F.
+    Held per source and stream, since containers interleave."""
     pending: Dict[tuple, List[Record]] = {}
     for record in records:
         fields = record.fields
@@ -120,7 +95,7 @@ def join_partials(records: Iterable[Record]) -> Iterator[Record]:
             yield part
 
 
-# --- the application's own line --------------------------------------------
+# --- the application's own line ---
 
 LOGGING_LINE = re.compile(
     r"^(?P<time>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
@@ -129,17 +104,22 @@ LOGGING_LINE = re.compile(
 CONTEXT_START = re.compile(r"\s+-\s+\{")
 LOGFMT_PAIR = re.compile(r'([A-Za-z_][\w.\-]*)=("(?:[^"\\]|\\.)*"|\S*)')
 
-# Keys a structured log line commonly uses for its time, level and message.
-TIME_KEYS = ("time", "timestamp", "ts", "@timestamp")
-LEVEL_KEYS = ("level", "severity", "lvl")
-MESSAGE_KEYS = ("msg", "message", "event")
+# Keys a structured line commonly uses for its time, level and message.
+STANDARD_KEYS = (
+    ("log.time", ("time", "timestamp", "ts", "@timestamp")),
+    ("log.level", ("level", "severity", "lvl")),
+    ("log.message", ("msg", "message", "event")),
+)
 
 
-def _first(mapping, keys):
-    for key in keys:
-        if key in mapping:
-            return mapping[key]
-    return None
+def standard_fields(mapping, convert=str):
+    """log.time, log.level and log.message, from the first key present."""
+    fields = {}
+    for name, keys in STANDARD_KEYS:
+        value = next((mapping[key] for key in keys if key in mapping), None)
+        if value is not None:
+            fields[name] = convert(value)
+    return fields
 
 
 def parse_log(line: str) -> Tuple[Dict[str, str], Optional[dict], str]:
@@ -169,34 +149,21 @@ def parse_log(line: str) -> Tuple[Dict[str, str], Optional[dict], str]:
         except json.JSONDecodeError:
             value = None
         if isinstance(value, dict):
-            fields = {}
-            for name, keys in (("log.time", TIME_KEYS), ("log.level", LEVEL_KEYS),
-                               ("log.message", MESSAGE_KEYS)):
-                found_value = _first(value, keys)
-                if found_value is not None:
-                    fields[name] = text_of(found_value)
-            return fields, value, "json"
+            return standard_fields(value, text_of), value, "json"
 
     pairs = LOGFMT_PAIR.findall(stripped)
     if len(pairs) >= 2 and _mostly_pairs(stripped):
         values = {key: _unquote(value) for key, value in pairs}
         fields = {f"log.{key}": value for key, value in values.items()}
-        for name, keys in (("log.time", TIME_KEYS), ("log.level", LEVEL_KEYS),
-                           ("log.message", MESSAGE_KEYS)):
-            found_value = _first(values, keys)
-            if found_value is not None:
-                fields[name] = found_value
+        fields.update(standard_fields(values))
         return fields, None, "logfmt"
 
     return {"log.message": stripped}, None, "text"
 
 
 def _split_context(rest):
-    """Separate a trailing JSON object from the message before it.
-
-    Tried from the left, so the first "  -  {" whose remainder parses to the end
-    is the outermost object, and a brace inside the message is not mistaken for it.
-    """
+    """Split off a trailing JSON object. Tried from the left, so the first
+    " - {" that parses to the end is the outermost one."""
     for found in CONTEXT_START.finditer(rest):
         start = found.end() - 1
         try:
@@ -248,10 +215,10 @@ def message_fields(message: str) -> Dict[str, str]:
     return fields
 
 
-# --- one output row --------------------------------------------------------
+# --- one output row ---
 
 def text_of(value) -> str:
-    """A field value as text, for a CSV cell. Nothing is reinterpreted."""
+    """A value as CSV text. Nothing is reinterpreted."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -262,14 +229,9 @@ def text_of(value) -> str:
 
 
 def row_for(record: Record) -> Tuple[Dict[str, str], str]:
-    """Flatten a record into one row, and name the shape of its log line.
-
-    The outer fields keep their names. The log line's parts are log.*. Keys from
-    its JSON context join the outer namespace, since the collector already lifted
-    some of them there: one that is new is added, one that agrees is not
-    repeated, and one that disagrees is kept beside it as context.<key> and
-    reported.
-    """
+    """(row, log line shape). Context keys join the outer namespace, where the
+    collector lifted some already: new ones are added, agreeing ones not
+    repeated, and disagreeing ones kept as context.<key> and reported."""
     row: Dict[str, str] = {}
     shape = ""
     if record.fields is None:
@@ -299,22 +261,20 @@ def row_for(record: Record) -> Tuple[Dict[str, str], str]:
     return row, shape
 
 
-# --- progress --------------------------------------------------------------
+# --- progress ---
 
 class Progress:
-    """A one-line progress bar on stderr, measured in bytes of the source read.
+    """One bar on stderr, in bytes read, drawn only to a terminal:
 
-        [2/14] export.txt  [########------------]  42%   18,204 records
+        [########------------]  42%   18,204 records
 
-    Drawn only to a terminal, and at most every REDRAW_SECONDS. When stderr is a
-    file or a pipe nothing is drawn, so a log is not filled with carriage returns.
+    Kept apart from parbake's display so one file needs only the standard library.
     """
 
     WIDTH = 20
     REDRAW_SECONDS = 0.2
 
-    def __init__(self, total_bytes, stream=None, label=""):
-        self.label = label
+    def __init__(self, total_bytes, stream=None):
         self.total = total_bytes
         self.done = 0
         self.records = 0
@@ -325,7 +285,7 @@ class Progress:
     def line(self):
         fraction = min(1.0, self.done / self.total) if self.total else 1.0
         filled = int(fraction * self.WIDTH)
-        return (f"{self.label}[{'#' * filled}{'-' * (self.WIDTH - filled)}] "
+        return (f"[{'#' * filled}{'-' * (self.WIDTH - filled)}] "
                 f"{fraction:4.0%}   {self.records:,} records")
 
     def advance(self, byte_count, records=0):
@@ -345,13 +305,8 @@ class Progress:
 
 
 class QueueProgress:
-    """Progress from a worker process, sent to the parent over a queue.
-
-    The messages are the ones parbakery.py's workers send, so its display draws
-    them. That display counts rows, so a running estimate of the file's records --
-    records so far scaled by the share of bytes read -- is sent with each update,
-    which makes the bar exactly as far along as the bytes are.
-    """
+    """Progress from a worker, as workers.py messages. The display counts
+    rows, so an estimate scaled by bytes read keeps the bar true to the bytes."""
 
     def __init__(self, name, total_bytes, messages):
         self.name = name
@@ -378,17 +333,14 @@ class QueueProgress:
 
 
 def counted_lines(handle, progress):
-    """Decode a binary file line by line, telling the progress bar each line's size.
-
-    Read as bytes so the count is exact; a text-mode file cannot report its
-    position while it is being iterated.
-    """
+    """Decode line by line, telling the bar each line's size. Bytes, since a
+    text-mode file cannot report its position while iterated."""
     for raw in handle:
         progress.advance(len(raw))
         yield raw.decode("utf-8", errors="replace")
 
 
-# --- the whole file --------------------------------------------------------
+# --- the whole file ---
 
 @dataclass
 class Summary:
@@ -404,7 +356,7 @@ class Summary:
     written: List[Path] = field(default_factory=list)
 
     def add(self, other):
-        """Fold another file's counts into this one, for a directory's totals."""
+        """Fold in another file's counts, for a directory's totals."""
         self.records += other.records
         self.partials += other.partials
         for name in ("shapes", "levels", "sources", "events", "problems", "fields"):
@@ -446,12 +398,11 @@ def _counts(counter, limit=None):
 
 
 def parse_file(source: Path, out_directory: Path, progress_stream=None,
-               label="", progress=None) -> Summary:
+               progress=None) -> Summary:
     """Parse one export into <stem>.parsed.jsonl and <stem>.parsed.csv.
 
-    The JSONL is written first, in one streaming pass, while the set of columns
-    is collected; the CSV is then written from it, so a file of any size needs
-    memory only for the list of columns.
+    JSONL first, in one pass while the columns are collected, then the CSV from
+    it, so memory holds only the column list.
     """
     summary = Summary(source=source)
     out_directory.mkdir(parents=True, exist_ok=True)
@@ -465,7 +416,7 @@ def parse_file(source: Path, out_directory: Path, progress_stream=None,
             yield record
 
     if progress is None:
-        progress = Progress(source.stat().st_size, progress_stream, label)
+        progress = Progress(source.stat().st_size, progress_stream)
     with open(source, "rb") as handle, open(jsonl_path, "w", encoding="utf-8") as jsonl:
         lines = counted_lines(handle, progress)
         for record in join_partials(parsed(read_records(lines))):
@@ -508,16 +459,12 @@ def _tally(summary, record, row, shape):
             summary.fields[name] += 1
 
 
-# Our own output, so running on a directory twice does not parse the first run.
+# Our own output, skipped so a second run does not parse the first.
 OUTPUT_SUFFIXES = (".parsed.jsonl", ".parsed.csv")
 
 
 def looks_like_records(path: Path) -> bool:
-    """Is the first non-blank line of this file a JSON record?
-
-    Read as bytes and only as far as the first non-blank line, so a directory of
-    large files is sorted without reading them.
-    """
+    """Is the first non-blank line a JSON record? Reads no further."""
     try:
         with open(path, "rb") as handle:
             for raw in handle:
@@ -530,13 +477,9 @@ def looks_like_records(path: Path) -> bool:
 
 
 def find_sources(paths: Iterable[Path]) -> Tuple[List[Path], List[Tuple[Path, str]]]:
-    """The files to parse, and the ones passed over with the reason.
-
-    A file named on the command line is always parsed. A directory contributes the
-    files directly inside it, sorted by name, as parbakery.py reads a directory:
-    subdirectories are not entered. Within a directory, hidden files, this tool's
-    own output, and files whose first line is not a record are passed over.
-    """
+    """(files to parse, [(skipped, why)]). A named file is always parsed. A
+    directory gives its own files, sorted, minus hidden files, our output and
+    files that do not start with a record. Subdirectories are not entered."""
     sources, skipped = [], []
     for path in paths:
         if path.is_file():
@@ -588,9 +531,7 @@ def main(argv=None):
                         help="exports, or directories of them")
     parser.add_argument("--out", type=Path,
                         help="directory for the output (default: beside each source)")
-    parser.add_argument("--workers", type=int, metavar="N",
-                        help="files to parse at once (default: as parbakery.py -- "
-                             "up to 8, capped by CPU count and file count)")
+    add_workers(parser)
     arguments = parser.parse_args(argv)
 
     sources, skipped = find_sources(arguments.sources)

@@ -24,11 +24,15 @@ file size, mtime and measurement settings match; deleted when the file
 finishes. --skip-existing skips files whose outputs already exist.
 
 Modules:
-  parbakery.py          command line; finds files; runs workers; builds the index
+  parbakery.py          command line; describes each CSV; builds the index
+  workers.py            worker count, pool, progress messages (stdlib only)
+  staging.py            per-worker local copies (--batch-local-copies)
+  previous_run.py       --skip-existing, rebuilds index entries from outputs
+  arguments.py          shared flags and @ files
   describe_csv.py       measures one CSV: batches, totals, checkpoints
   measuring.py          ColumnSummary, per-column running totals
   identifiers.py        IdentifierCheck, the anonymisation check
-  sources.py            file matching, compression, batch size, row estimates
+  sources.py            finds files; compression, batch size, row estimates
   checkpoints.py        CheckpointStore: save, validate, load, discard
   parbaked_croissant.py builds the par-baked Croissant and its Markdown
   reporting.py          per-file report, directory index, number formatting
@@ -42,9 +46,9 @@ flowchart LR
   dir["data directory<br/>*.csv, .gz, .bz2, .xz"] --> pk
 
   subgraph parent["parent process"]
-    pk["parbakery.py"] --> ad["already_done<br/>--skip-existing"]
+    pk["parbakery.py"] --> ad["previous_run<br/>--skip-existing"]
     ad --> pool["worker_count + pool<br/>one process per file"]
-    prog["progress + resources<br/>live display"]
+    prog["progress<br/>live display"]
     idx["reporting.build_index"]
   end
 
