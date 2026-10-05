@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 200" role="img" aria-label="Pod logs are converted to CSV by parsing_tools/pod_logs.py, which parbakery.py measures into par-baked Croissants, which bakery finishes. pod_logs.py imports parbakery's worker count, start method and progress display; bakery imports parbake's Markdown renderer, folder names and par-baked markers.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 200" role="img" aria-label="Pod logs are converted to CSV by parsing_tools/pod_logs.py, which parbakery.py measures into par-baked Croissants, which bakery finishes. pod_logs.py imports parbake's workers.py and progress display; bakery imports parbake's Markdown renderer, folder names and par-baked markers.">
 <style>
   .node { fill: #FFFFFF; stroke: #9AA6B2; stroke-width: 1; }
   .group { fill: #E9EDF2; stroke: #9AA6B2; stroke-width: 1; }
@@ -53,7 +53,7 @@
           <text class="t-label" x="842" y="134" text-anchor="middle">.parbaked.json</text>
 
           <path class="edge edge-dashed" d="M403,110 V80 H656 V108" marker-end="url(#arrow2)"/>
-          <text class="t-label" x="530" y="58" text-anchor="middle">imports worker_count, _pool_context</text>
+          <text class="t-label" x="530" y="58" text-anchor="middle">imports workers.py</text>
           <text class="t-label" x="530" y="72" text-anchor="middle">and progress.ProgressDisplay</text>
 
           <path class="edge edge-dashed" d="M989,110 V80 H736 V108" marker-end="url(#arrow2)"/>

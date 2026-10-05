@@ -768,7 +768,7 @@ next dataset, which is what decides whether a multi-hour pass is worth running.
   that number.
 - The encodings trap was cut from the skill pending more detail.
 - Non-CSV readers are deferred pending a review of this version's correctness.
-- `_estimate_compressed_rows` can read an entire file. The loop stops when it has
+- `estimate_compressed_rows` can read an entire file. The loop stops when it has
   produced enough *output*, but a decompressor that has reached the end of a gzip
   member returns nothing from further input — so a multi-member file (what
   logrotate produces) reads to the end for a few hundred bytes. It needs a cap on

@@ -12,25 +12,25 @@ Run with:
 import pandas
 
 from describe_csv import describe_csv
-from identifiers import IdentifierCheck
+from identifiers import IdentifierCheck, watched_words
 
 
 # --- which columns get looked at ------------------------------------------
 
 def test_flags_columns_whose_name_suggests_an_identifier():
-    assert IdentifierCheck.name_suggests_identifier("username")
-    assert IdentifierCheck.name_suggests_identifier("project_name")
-    assert not IdentifierCheck.name_suggests_identifier("runtime_seconds")
+    assert watched_words("username")
+    assert watched_words("project_name")
+    assert not watched_words("runtime_seconds")
 
 
 def test_column_name_matching_ignores_case_and_looks_inside_the_name():
     """USERNAME_GENID is anonymised, but a person should still glance at it."""
-    assert IdentifierCheck.name_suggests_identifier("USERNAME_GENID")
+    assert watched_words("USERNAME_GENID")
 
 
 def test_ordinary_column_names_are_not_flagged():
     for name in ("exit_code", "nodes_used", "walltime"):
-        assert IdentifierCheck.name_suggests_identifier(name) == []
+        assert watched_words(name) == []
 
 
 def test_columns_with_unremarkable_names_are_left_alone():

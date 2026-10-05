@@ -1,40 +1,32 @@
-#!/usr/bin/env python3
-"""Turn a measured CSV into a par-baked Croissant file.
+"""A measured CSV as a par-baked Croissant: machine generated, unreviewed.
 
-Par-baked means machine-generated and not reviewed by anybody. A human has to
-write the field descriptions, data types, licence, citation and caveats before
-it means anything.
-
-The generated file FAILS VALIDATION ON PURPOSE: `conformsTo` names a version
-that does not exist, which mlcroissant reports as an error. A par-baked file
-that passed validation would be dangerous -- people treat "it validates" as
-"it is done". The design of that failure, and the ladder of errors a person
-works through to finish the file, is in NOTES.md.
-
-Nothing here writes a file named `.croissant.json`. That name is for a file a
-person has finished.
+It fails validation on purpose, since "it validates" reads as "it is done";
+NOTES.md has the ladder of errors a person works through. Nothing here is
+named .croissant.json, which is for a file a person has finished.
 """
 
 import datetime
 import json
+from pathlib import Path
 
+import croissant_to_md
 from sources import dataset_stem
 
-# The version string that makes the file fail. Not a real Croissant version,
-# and it is meant to be read by people as much as by validators.
+GENERATED_BY = "parbake 0.1"
+
+# Not a real version: it is what makes the file fail, and people read it too.
 PARBAKED_CONFORMS_TO = "http://mlcommons.org/croissant/PARBAKED-DO-NOT-SUBMIT"
 
-# Said at the top of the file, and again on every field. Repetition is the
-# point: someone skimming a rendered document should not be able to miss it.
+# On the dataset and every field, so nobody skimming can miss it.
 BANNER = (
     "PAR-BAKED. MACHINE GENERATED. NOT REVIEWED BY A HUMAN. "
     "DO NOT CITE. DO NOT SUBMIT. DO NOT PUBLISH."
 )
 
+# Matched by the bakery and present in files already written: do not reword.
 FIELD_PLACEHOLDER = "NOT REVIEWED -- a human must write this description."
 
-# What a person still has to do. Written into the file so the list travels with
-# it rather than living in someone's head.
+# Written into the file, so the list travels with it.
 OUTSTANDING = [
     "Write a description for every field.",
     "Decide and record a dataType for every field.",
@@ -45,8 +37,6 @@ OUTSTANDING = [
     "Remove the PARBAKED conformsTo once all of the above is true.",
 ]
 
-# The standard Croissant vocabulary. Kept here rather than read from a sibling
-# file so the tool has no dependency on any particular existing dataset.
 CROISSANT_CONTEXT = {
     "@language": "en",
     "@vocab": "https://schema.org/",
@@ -90,20 +80,24 @@ CROISSANT_CONTEXT = {
     "transform": "cr:transform",
 }
 
+# Measurements copied into the non-standard block, kept out of the fields:
+# mapping one into a schema slot would be the guess this tool avoids.
+MEASUREMENT_KEYS = (
+    "position", "rows_seen", "empty_count", "null_like_text_count", "distinct_count",
+    "distinct_count_is_at_least", "shortest_value_length", "longest_value_length",
+    "most_common_values", "number_count", "not_a_number_count", "is_all_empty",
+    "holds_one_value", "smallest_number", "largest_number",
+)
 
-def build_parbaked_croissant(result, generator_version="parbake 0.1"):
-    """Build a par-baked Croissant document from a describe_csv result.
 
-    Only mechanically determinable things go in: the file, its size, the column
-    names and their order. No types, no meanings, no descriptions.
-    """
+def build_parbaked_croissant(result):
+    """Only what can be measured: the file, its size, the columns in order.
+    No types, meanings or descriptions."""
     file_details = result["file"]
-    filename = file_details["path"].rsplit("/", 1)[-1]
-    # Strips ".csv.gz" as well as ".csv"; rsplit(".", 1) would leave ".csv" on.
-    dataset_name = dataset_stem(filename)
+    filename = Path(file_details["path"]).name
 
-    # cr:FileObject, not sc:. See the note at the top of this file: this costs
-    # one extra error while par-baked and saves 35 confusing ones later.
+    # cr:FileObject, not sc:: one extra error while par-baked, 35 fewer
+    # confusing ones later (NOTES.md).
     file_object = {
         "@type": "cr:FileObject",
         "@id": filename,
@@ -120,9 +114,8 @@ def build_parbaked_croissant(result, generator_version="parbake 0.1"):
             "@type": "cr:Field",
             "@id": f"records/{column_name}",
             "name": column_name,
-            # No dataType. Guessing one from a sample is the judgement this tool
-            # must not make, and its absence is one of the two things that makes
-            # the file fail validation.
+            # No dataType: guessing one is a judgement, and its absence is
+            # part of why the file fails validation.
             "description": FIELD_PLACEHOLDER,
             "source": {
                 "fileObject": {"@id": filename},
@@ -134,8 +127,8 @@ def build_parbaked_croissant(result, generator_version="parbake 0.1"):
         "@context": CROISSANT_CONTEXT,
         "@type": "sc:Dataset",
         "conformsTo": PARBAKED_CONFORMS_TO,
-        "name": dataset_name,
-        "description": _dataset_description(result),
+        "name": dataset_stem(filename),
+        "description": dataset_description(result),
         "distribution": [file_object],
         "recordSet": [{
             "@type": "cr:RecordSet",
@@ -145,15 +138,15 @@ def build_parbaked_croissant(result, generator_version="parbake 0.1"):
                            f"{len(fields)} fields, none of them described or typed.",
             "field": fields,
         }],
-        "_parbake": _provenance(result, generator_version),
+        "_parbake": provenance(result),
         "_parbake_measurements": {
-            name: _measurements_for(column) for name, column in result["columns"].items()
+            name: {key: column[key] for key in MEASUREMENT_KEYS if key in column}
+            for name, column in result["columns"].items()
         },
     }
 
 
-def _dataset_description(result):
-    """The dataset description, which is mostly the warning."""
+def dataset_description(result):
     file_details = result["file"]
     return (
         f"{BANNER}\n\n"
@@ -169,8 +162,7 @@ def _dataset_description(result):
     )
 
 
-def _provenance(result, generator_version):
-    """A clearly non-standard block recording where this came from."""
+def provenance(result):
     file_details = result["file"]
     return {
         "status": "PAR-BAKED -- MACHINE GENERATED, NOT REVIEWED BY A HUMAN",
@@ -182,69 +174,28 @@ def _provenance(result, generator_version):
             "The file has no checksum recorded.",
         ],
         "outstanding_for_a_human": list(OUTSTANDING),
-        "generated_by": generator_version,
+        "generated_by": GENERATED_BY,
         "generated_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "source_file": file_details["path"],
         "source_size_in_bytes": file_details["size_in_bytes"],
         "scope": file_details["scope"],
         "rows_read": file_details["rows_read"],
         "rows_read_is_the_whole_file": file_details["scope"] == "full scan",
-        # The anonymity flags are the most consequential thing measured, so they
-        # live here as well as in the prose report. "checked" says whether the
-        # check ran at all -- an empty list from a run that skipped it does not
-        # mean there is nothing to find.
+        # An empty list from a run that skipped the check is not "nothing found".
         "anonymity_check_ran": result["identifiers"]["checked"],
         "columns_of_concern": list(result["identifiers"]["columns_of_concern"]),
     }
 
 
-def _measurements_for(column):
-    """The measurements for one column, in a clearly non-standard block.
-
-    Kept out of the Croissant fields themselves: a measurement is not a
-    property of the schema, and mapping one into a semantic slot would be
-    exactly the guess this tool avoids.
-    """
-    measurements = {
-        "position": column["position"],
-        "rows_seen": column["rows_seen"],
-        "empty_count": column["empty_count"],
-        "null_like_text_count": column["null_like_text_count"],
-        "distinct_count": column["distinct_count"],
-        "distinct_count_is_at_least": column["distinct_count_is_at_least"],
-        "shortest_value_length": column["shortest_value_length"],
-        "longest_value_length": column["longest_value_length"],
-        "most_common_values": column["most_common_values"],
-        "number_count": column["number_count"],
-        "not_a_number_count": column["not_a_number_count"],
-        "is_all_empty": column["is_all_empty"],
-        "holds_one_value": column["holds_one_value"],
-    }
-    for optional in ("smallest_number", "largest_number"):
-        if optional in column:
-            measurements[optional] = column[optional]
-    return measurements
-
-
-def write_parbaked_croissant(result, output_path, generator_version="parbake 0.1"):
-    """Write the par-baked Croissant to disk. Returns the document."""
-    document = build_parbaked_croissant(result, generator_version)
+def write_parbaked_croissant(result, output_path):
+    """Write it, and return the document."""
+    document = build_parbaked_croissant(result)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
     return document
 
 
-# --- rendering, using the existing croissant_to_md.py ---------------------
-
-def render_parbaked_markdown(document, renderer=None):
-    """Render a par-baked Croissant as Markdown.
-
-    Uses croissant_to_md.py -- deliberately the same renderer that produces the
-    reviewed documents, so a par-baked file reads as an unfinished version of
-    the real thing rather than output from a different tool.
-
-    `renderer` is only for tests; normally the module next door is used.
-    """
-    if renderer is None:
-        import croissant_to_md as renderer
+def render_parbaked_markdown(document, renderer=croissant_to_md):
+    """The same renderer as finished documents, so a par-baked one reads as an
+    unfinished version of the real thing. `renderer` is for tests."""
     return renderer.render_markdown(document)

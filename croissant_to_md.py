@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""Render a Croissant JSON-LD metadata file as human-readable Markdown.
+"""Render a Croissant JSON-LD file as Markdown.
 
-The Croissant JSON is the source of truth; the Markdown is a deterministic
-projection of it. Edit the JSON and regenerate -- never hand-edit the Markdown.
-
-The same input always produces the same output, byte for byte, so a regenerated
-document can be diffed against the previous one to see exactly what changed in
-the metadata.
-
-Sections rendered, in order:
-  * title and description
-  * dataset metadata (publisher, version, dates, landing page, keywords,
-    conformsTo), license (a CreativeWork object or a plain string), citation
-  * files (the `distribution` entries)
-  * field tables (one per non-enumeration RecordSet)
-  * value decodings (one table per enumeration RecordSet)
-  * responsible-AI notes (the `rai:` field set)
+The JSON is the source of truth. Output is deterministic, so a regenerated
+document diffs cleanly against the last.
 
 Usage:
     python3 croissant_to_md.py dataset.croissant.json              # -> stdout
@@ -34,15 +21,11 @@ from typing import Any
 __version__ = "1.0.0"
 __author__ = "Melanie Cornelius"
 
-# Croissant files spell the same property with or without a namespace prefix
-# (`dataLimitations` vs `rai:dataLimitations`), and which one appears depends on
-# how the file was authored. Property lookups try the bare name, then each of
-# these prefixes.
+# A property may be written bare or prefixed (dataLimitations, rai:dataLimitations).
 NAMESPACE_PREFIXES = ("rai:", "cr:", "sc:", "dct:")
 
-# Responsible-AI properties, as (property, heading, is_single_value).
-# Single-value properties render as a paragraph; the rest as a bullet list.
-# Ordered for human reading, not to match the spec's ordering.
+# (property, heading, single value). A single value is a paragraph, the rest
+# bullet lists. Ordered for reading, not as in the spec.
 RAI_SECTIONS = (
     ("dataUseCases", "Intended use / linking", False),
     ("dataLimitations", "Known limitations & data-quality notes", False),
@@ -58,15 +41,10 @@ FOOTER_NOTE = (
 )
 
 
-# --- reading Croissant values ------------------------------------------------
+# --- reading Croissant values ---
 
 def get_property(node: Any, *names: str, default: Any = None) -> Any:
-    """Return the first of `names` present on `node`, ignoring namespace prefixes.
-
-    Looks for each bare name first, then the same name under every prefix in
-    NAMESPACE_PREFIXES, so `get_property(meta, "dataBiases")` finds either
-    `dataBiases` or `rai:dataBiases`.
-    """
+    """The first of `names` on `node`, bare or under any namespace prefix."""
     if not isinstance(node, dict):
         return default
     for name in names:
@@ -80,21 +58,21 @@ def get_property(node: Any, *names: str, default: Any = None) -> Any:
 
 
 def as_list(value: Any) -> list:
-    """Normalize a Croissant property that may be a single value or a list."""
+
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
 
 
 def display_name(node: Any) -> str:
-    """Human-facing label for a node: its `name`, else its `@id`, else itself."""
+
     if isinstance(node, dict):
         return str(node.get("name") or node.get("@id") or "")
     return str(node)
 
 
 def short_data_type(data_type: Any) -> str:
-    """Shorten a dataType URI or CURIE to its last segment (`sc:Text` -> `Text`)."""
+    """sc:Text -> Text."""
     if isinstance(data_type, list):
         data_type = data_type[0] if data_type else ""
     if isinstance(data_type, dict):
@@ -103,17 +81,13 @@ def short_data_type(data_type: Any) -> str:
 
 
 def is_enumeration(record_set: Any) -> bool:
-    """True for a RecordSet that defines value decodings rather than data fields."""
+
     return bool(get_property(record_set, "isEnumeration"))
 
 
 def enumeration_rows(record_set: dict) -> list[dict]:
-    """Inline rows of an enumeration RecordSet.
-
-    `data` is normally a list of row dicts, but some writers emit it as a JSON
-    string. Anything unparseable yields no rows rather than an error, so one bad
-    enumeration cannot stop the whole document from rendering.
-    """
+    """Inline rows. Some writers emit `data` as a JSON string; anything
+    unparseable gives no rows, so one bad table cannot stop the document."""
     data = get_property(record_set, "data")
     if isinstance(data, str):
         try:
@@ -124,12 +98,7 @@ def enumeration_rows(record_set: dict) -> list[dict]:
 
 
 def column_keys(rows: list[dict]) -> list[str]:
-    """Union of the keys across `rows`, in first-seen order.
-
-    Taking the union rather than the first row's keys means a ragged
-    enumeration -- where a later row carries a field the first one omits --
-    still renders every column instead of silently dropping it.
-    """
+    """Every row's keys, in first-seen order, so a ragged table drops nothing."""
     keys: dict[str, None] = {}
     for row in rows:
         keys.update(dict.fromkeys(row))
@@ -137,29 +106,22 @@ def column_keys(rows: list[dict]) -> list[str]:
 
 
 def yes_no(value: Any) -> str:
-    """Render a boolean flag as Yes/No; pass anything else through as text."""
+
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return str(value)
 
 
-# --- writing Markdown --------------------------------------------------------
+# --- writing Markdown ---
 
 def table_cell(value: Any) -> str:
-    """Flatten a value into something safe to put inside a Markdown table cell.
-
-    Newlines and runs of whitespace collapse to single spaces, and `|` is
-    escaped, so a multi-line or pipe-bearing description cannot break the table.
-    """
+    """One line, pipes escaped, so no value can break the table."""
     return " ".join(str(value if value is not None else "").split()).replace("|", "\\|")
 
 
 class MarkdownWriter:
-    """Accumulates Markdown lines, keeping block spacing consistent.
-
-    Every block-level helper leaves exactly one blank line behind it, and
-    `blank()` never stacks two, so callers do not have to track spacing.
-    """
+    """Markdown lines. Every block leaves one blank line and blank() never
+    stacks two, so callers need not track spacing."""
 
     def __init__(self) -> None:
         self._lines: list[str] = []
@@ -168,7 +130,6 @@ class MarkdownWriter:
         self._lines.append(text)
 
     def blank(self) -> None:
-        """Append a blank line unless the output already ends with one."""
         if self._lines and self._lines[-1] != "":
             self._lines.append("")
 
@@ -188,7 +149,6 @@ class MarkdownWriter:
         self.paragraph(f"> {text}")
 
     def table(self, headers: list[str], rows: list[list[str]]) -> None:
-        """Write a pipe table. Cells are escaped; no-row tables are skipped."""
         if not headers or not rows:
             return
         self.line("| " + " | ".join(table_cell(h) for h in headers) + " |")
@@ -198,11 +158,10 @@ class MarkdownWriter:
         self.blank()
 
     def text(self) -> str:
-        """The finished document, ending in exactly one newline."""
         return "\n".join(self._lines).rstrip("\n") + "\n"
 
 
-# --- sections ----------------------------------------------------------------
+# --- sections ---
 
 def write_title(md: MarkdownWriter, meta: dict) -> None:
     md.line(f"# {meta.get('name') or 'unnamed dataset'}")
@@ -212,11 +171,9 @@ def write_title(md: MarkdownWriter, meta: dict) -> None:
 
 
 def write_dataset_metadata(md: MarkdownWriter, meta: dict) -> None:
-    """Bulleted provenance block. Omitted entirely when nothing is recorded."""
     bullets: list[str] = []
 
-    # Fall back to creator when no publisher is recorded; for the
-    # facility-generated datasets this renders they are the same party.
+    # No publisher: for facility datasets the creator is the same party.
     publishers = as_list(get_property(meta, "publisher")) or as_list(get_property(meta, "creator"))
     if publishers:
         bullets.append(f"**Publisher:** {', '.join(display_name(p) for p in publishers)}")
@@ -245,7 +202,7 @@ def write_dataset_metadata(md: MarkdownWriter, meta: dict) -> None:
 
 
 def write_license(md: MarkdownWriter, meta: dict) -> None:
-    """Render the license, which may be a CreativeWork object or a plain string."""
+    """A CreativeWork object or a plain string."""
     license_ = get_property(meta, "license")
     if not license_:
         return
@@ -289,11 +246,7 @@ def write_files(md: MarkdownWriter, meta: dict) -> None:
 
 
 def write_fields(md: MarkdownWriter, record_sets: list[dict]) -> None:
-    """One table per data RecordSet, under a single `## Fields` heading.
-
-    With several RecordSets each gets a named subheading, so the tables stay
-    distinguishable instead of appearing under repeated identical headings.
-    """
+    """One table per data RecordSet, each named when there are several."""
     if not record_sets:
         return
 
@@ -317,7 +270,6 @@ def write_fields(md: MarkdownWriter, record_sets: list[dict]) -> None:
 
 
 def write_value_decodings(md: MarkdownWriter, record_sets: list[dict]) -> None:
-    """One table per enumeration RecordSet, decoding coded values to meanings."""
     if not record_sets:
         return
 
@@ -329,8 +281,7 @@ def write_value_decodings(md: MarkdownWriter, record_sets: list[dict]) -> None:
 
         rows = enumeration_rows(record_set)
         keys = column_keys(rows)
-        # Column keys are qualified ids like `exit_code_enum/code`; the trailing
-        # segment is the readable column name.
+        # Keys are ids like exit_code_enum/code; the last segment is the name.
         md.table(
             [key.split("/")[-1] for key in keys],
             [[row.get(key, "") for key in keys] for row in rows],
@@ -340,7 +291,7 @@ def write_value_decodings(md: MarkdownWriter, record_sets: list[dict]) -> None:
 def write_responsible_ai(md: MarkdownWriter, meta: dict) -> None:
     present = [(prop, heading, single)
                for prop, heading, single in RAI_SECTIONS if get_property(meta, prop)]
-    # Checked against None, not truthiness: `false` is a meaningful answer here.
+    # Against None: false is an answer.
     synthetic = get_property(meta, "hasSyntheticData")
     if not present and synthetic is None:
         return
@@ -366,10 +317,9 @@ def write_footer(md: MarkdownWriter) -> None:
     md.line(FOOTER_NOTE)
 
 
-# --- top level ---------------------------------------------------------------
+# --- top level ---
 
 def render_markdown(meta: dict) -> str:
-    """Render parsed Croissant metadata as a Markdown document."""
     record_sets = [rs for rs in as_list(get_property(meta, "recordSet")) if isinstance(rs, dict)]
 
     md = MarkdownWriter()
@@ -386,7 +336,7 @@ def render_markdown(meta: dict) -> str:
 
 
 def load_metadata(path: Path) -> dict:
-    """Read and parse a Croissant file, exiting with a readable message on failure."""
+    """Parse a Croissant file, or exit with a readable message."""
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:

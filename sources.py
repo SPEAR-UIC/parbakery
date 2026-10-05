@@ -1,9 +1,5 @@
-#!/usr/bin/env python3
-"""Where the data comes from: which files we read, how they are compressed,
-and roughly how many rows they hold.
-
-Row estimates only ever feed a progress bar, so being a few percent out costs
-nothing. Being wrong about compression costs everything, so that part is exact."""
+"""Which files are read, how they are compressed, and roughly how many rows
+they hold. Estimates only feed a progress bar; compression must be exact."""
 
 import bz2
 import lzma
@@ -22,23 +18,32 @@ from settings import (
     MINIMUM_BATCH_ROWS,
 )
 
+DECOMPRESSORS = {
+    ".gz": lambda: zlib.decompressobj(32 + zlib.MAX_WBITS),   # 32: accept a gzip header
+    ".bz2": bz2.BZ2Decompressor,
+    ".xz": lzma.LZMADecompressor,
+}
+
+# Estimation samples.
+SAMPLE_BYTES = 1 << 16
+SAMPLE_POINTS = 8
+COMPRESSED_SAMPLE_BYTES = 1 << 18
+COMPRESSED_CHUNK = 1 << 15
+
+
+def suffix_of(path, suffixes):
+    # Not Path.suffix: for "jobs.csv.gz" that is ".gz".
+    name = str(path).lower()
+    return next((suffix for suffix in suffixes if name.endswith(suffix)), "")
+
 
 def matched_csv_suffix(path):
-    """The CSV suffix this path ends with, or "" if it is not one we read.
-
-    Path.suffix is no use here: for "jobs.csv.gz" it returns ".gz", so a plain
-    suffix check quietly skips every compressed file.
-    """
-    name = str(path).lower()
-    for suffix in CSV_SUFFIXES:
-        if name.endswith(suffix):
-            return suffix
-    return ""
+    """The CSV suffix this path ends with, or ""."""
+    return suffix_of(path, CSV_SUFFIXES)
 
 
 def find_files(directory):
-    """(CSV files, other files) directly inside `directory`, sorted by name.
-    Subdirectories are not entered."""
+    """(CSV files, other files) directly inside `directory`, sorted by name."""
     csv_files, other_files = [], []
     for entry in sorted(directory.iterdir()):
         if entry.is_file():
@@ -47,105 +52,66 @@ def find_files(directory):
 
 
 def dataset_stem(path):
-    """The name without its extensions: jobs.csv.gz -> jobs."""
+    """jobs.csv.gz -> jobs."""
     path = Path(path)
     suffix = matched_csv_suffix(path)
-    if suffix:
-        return path.name[: -len(suffix)]
-    return path.stem
+    return path.name[: -len(suffix)] if suffix else path.stem
 
 
-def compression_of(path):
-    """"gzip", "bz2", "xz", or None if the file is not compressed."""
-    name = str(path).lower()
-    for suffix in COMPRESSION_SUFFIXES:
-        if name.endswith(suffix):
-            return {".gz": "gzip", ".bz2": "bz2", ".xz": "xz"}[suffix]
-    return None
+def estimate_compressed_rows(path, suffix):
+    """Rows in a compressed file, from the ratio it actually achieves.
 
-
-def _decompressor_for(compression):
-    if compression == "gzip":
-        return zlib.decompressobj(32 + zlib.MAX_WBITS)   # 32 = accept a gzip header
-    if compression == "bz2":
-        return bz2.BZ2Decompressor()
-    return lzma.LZMADecompressor()
-
-
-def _estimate_compressed_rows(path, compression, want_bytes=1 << 18, chunk=1 << 15):
-    """Estimate rows in a compressed file, from the ratio it actually achieves.
-
-    Feeds compressed bytes in measured chunks and counts what comes out. Going
-    through gzip.open does not work: its buffering reads far ahead, so on a
-    small file the ratio comes out near 1 and the estimate is wildly wrong.
+    Fed in measured chunks: gzip.open buffers far ahead, so on a small file
+    the ratio comes out near 1.
     """
-    decompressor = _decompressor_for(compression)
-    produced, compressed_fed = bytearray(), 0
-
+    decompressor = DECOMPRESSORS[suffix]()
+    produced, fed = bytearray(), 0
     try:
         with open(path, "rb") as raw:
-            while len(produced) < want_bytes:
-                block = raw.read(chunk)
+            while len(produced) < COMPRESSED_SAMPLE_BYTES:
+                block = raw.read(COMPRESSED_CHUNK)
                 if not block:
                     break
-                compressed_fed += len(block)
+                fed += len(block)
                 produced += decompressor.decompress(block)
     except Exception:
-        # A truncated or unexpected file should cost a progress bar, not a run.
         return None
 
     newlines = produced.count(b"\n")
-    if not compressed_fed or newlines < 2:
+    if not fed or newlines < 2:
         return None
-
-    ratio = len(produced) / compressed_fed
-    average_line_bytes = len(produced) / newlines
-    uncompressed_size = path.stat().st_size * ratio
-    return max(1, int(uncompressed_size / average_line_bytes) - 1)
+    uncompressed_size = path.stat().st_size * len(produced) / fed
+    return max(1, int(uncompressed_size / (len(produced) / newlines)) - 1)
 
 
-def estimate_row_count(path, sample_bytes=1 << 16, sample_points=8):
-    """Roughly how many rows are in this file, without reading all of it.
+def estimate_row_count(path):
+    """Roughly how many rows, or None if the file is too small or odd to say.
 
-    Takes a few samples from evenly spaced points, works out the average bytes
-    per line across them, and divides the file size by it. Sampling only the
-    start is not enough: the Polaris export's early rows run longer than its
-    average, which made a start-only estimate 24% low (see NOTES.md).
-
-    Only feeds a progress bar, so a few percent out does not matter. Returns
-    None if the file is too small or too odd to guess from.
+    Small files are counted. Larger ones are sampled at evenly spaced points:
+    sampling only the start made the Polaris estimate 24% low, since its early
+    rows run long.
     """
     path = Path(path)
     file_size = path.stat().st_size
     if file_size == 0:
         return None
-
-    compression = compression_of(path)
+    compression = suffix_of(path, COMPRESSION_SUFFIXES)
     if compression:
-        # Counting newlines in compressed bytes measures nothing.
-        return _estimate_compressed_rows(path, compression)
+        return estimate_compressed_rows(path, compression)
 
     if file_size <= EXACT_ROW_COUNT_LIMIT:
         with open(path, "rb") as handle:
-            newlines = sum(block.count(b"\n") for block in iter(
-                lambda: handle.read(1 << 20), b""))
-        return max(0, newlines - 1)     # the header is one of them
+            newlines = sum(block.count(b"\n") for block in iter(lambda: handle.read(1 << 20), b""))
+        return max(0, newlines - 1)
 
-    total_bytes = 0
-    total_newlines = 0
+    total_bytes = total_newlines = 0
     with open(path, "rb") as handle:
-        for point in range(sample_points):
-            offset = int(file_size * point / sample_points)
-            handle.seek(offset)
-            if point > 0:
-                # Landing mid-line would count a partial one, so start at the
-                # next line break.
-                handle.readline()
-            sample = handle.read(sample_bytes)
-            if not sample:
-                continue
-            # Drop the trailing partial line for the same reason.
-            cut = sample.rfind(b"\n")
+        for point in range(SAMPLE_POINTS):
+            handle.seek(file_size * point // SAMPLE_POINTS)
+            if point:
+                handle.readline()           # skip to a whole line
+            sample = handle.read(SAMPLE_BYTES)
+            cut = sample.rfind(b"\n")       # and drop the partial last one
             if cut <= 0:
                 continue
             total_bytes += cut + 1
@@ -153,29 +119,17 @@ def estimate_row_count(path, sample_bytes=1 << 16, sample_points=8):
 
     if total_newlines < 2:
         return None
-
-    average_line_bytes = total_bytes / total_newlines
-    # The header is one of those lines, so take it back off the estimate.
-    return max(1, int(file_size / average_line_bytes) - 1)
+    return max(1, int(file_size / (total_bytes / total_newlines)) - 1)
 
 
 def read_header(path, separator):
-    """Read just the column names, exactly as written, in file order."""
-    header_frame = pandas.read_csv(
-        path, sep=separator, nrows=0, **LITERAL_READ_SETTINGS
-    )
-    return list(header_frame.columns)
+    """Column names exactly as written, in file order."""
+    return list(pandas.read_csv(path, sep=separator, nrows=0, **LITERAL_READ_SETTINGS).columns)
 
 
-def rows_per_batch(column_count, cell_budget=CELL_BUDGET_PER_BATCH):
-    """How many rows to read at a time, for a file this wide.
-
-    Memory is rows times columns, so holding the number of rows fixed makes a
-    wide file cost far more than a narrow one -- and a worker that is fine on
-    one file gets killed on the next. Holding the number of CELLS roughly fixed
-    makes a worker's footprint about the same whatever it is reading.
-    """
+def rows_per_batch(column_count):
+    """Rows per batch that keep cells, and so memory, about constant: a fixed
+    row count lets one wide file kill a worker that was fine on the last."""
     if column_count < 1:
         return MINIMUM_BATCH_ROWS
-    wanted = cell_budget // column_count
-    return max(MINIMUM_BATCH_ROWS, min(MAXIMUM_BATCH_ROWS, wanted))
+    return max(MINIMUM_BATCH_ROWS, min(MAXIMUM_BATCH_ROWS, CELL_BUDGET_PER_BATCH // column_count))
