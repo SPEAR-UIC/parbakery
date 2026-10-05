@@ -36,7 +36,8 @@ sys.path.insert(0, str(PARBAKE_DIRECTORY))
 import pandas  # noqa: E402
 
 from parbakery import (  # noqa: E402
-    StagingArea, _drain, _pool_context, find_files, staged_copy, worker_count,
+    StagingArea, _drain, _pool_context, find_files, read_argument_file_line,
+    staged_copy, worker_count,
 )
 from progress import ProgressDisplay  # noqa: E402
 from settings import LITERAL_READ_SETTINGS, MAXIMUM_BATCH_ROWS  # noqa: E402
@@ -174,7 +175,10 @@ def extract(csv_files, column, separator, workers, output_path, staging_root=Non
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    # Flags can come from a file, as with parbakery.py: `@lustre.args`.
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
+                                     fromfile_prefix_chars="@")
+    parser.convert_arg_line_to_args = read_argument_file_line
     parser.add_argument("directory", help="directory of CSVs (subdirectories are not entered)")
     parser.add_argument("--column", required=True, help="the column to pull values from")
     parser.add_argument("--out", required=True, help="where to write the values (a CSV)")
