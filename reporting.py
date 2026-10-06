@@ -1,4 +1,10 @@
-"""Text for people: one file's report, the directory index, and number formats."""
+"""parbake/reporting.py - printed text: one file's report, the directory index, number formats
+
+print_report(): the report for one CSV, on stdout.
+build_index(): the text of DIRECTORY_DOCUMENTATION.txt.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+"""
 
 import datetime
 
@@ -15,6 +21,7 @@ BYTE_UNITS = ("B", "KB", "MB", "GB", "TB")
 
 
 def describe_bytes(count):
+    """Return a byte count as "12.3 MB"."""
     size = float(count)
     for unit in BYTE_UNITS:
         if size < 1024 or unit == BYTE_UNITS[-1]:
@@ -23,7 +30,7 @@ def describe_bytes(count):
 
 
 def describe_seconds(seconds):
-    """Short enough for a table: 45s, 3m12s, 1h04m."""
+    """Return seconds as 45s, 3m12s or 1h04m."""
     seconds = int(seconds)
     if seconds < 60:
         return f"{seconds}s"
@@ -33,7 +40,7 @@ def describe_seconds(seconds):
 
 
 def describe_number(value):
-    """No invented precision: 5, not 5.0."""
+    """Return a number without invented precision: 5, not 5.0; "-" for None."""
     if value is None:
         return "-"
     if float(value).is_integer() and abs(value) < 2 ** 53:
@@ -42,13 +49,14 @@ def describe_number(value):
 
 
 def truncate_end(text, limit):
+    """Return text cut to limit characters, ending in an ellipsis if cut."""
     # Not textwrap.shorten: it cuts at spaces, and most values have none.
     text = str(text)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def truncate_start(text, limit):
-    """For filenames, where the end is what identifies them."""
+    """Return text cut to limit characters from the start, for filenames."""
     text = str(text)
     return text if len(text) <= limit else "..." + text[-(limit - 3):]
 
@@ -56,12 +64,14 @@ def truncate_start(text, limit):
 # --- one file's report ---
 
 def print_header(header):
+    """Print a header line and an underline."""
     print(header)
     print("  " + "-" * (len(header) - 2))
 
 
 def print_identifier_report(result):
-    # Says what was seen, never that a file is safe.
+    """Print the columns worth checking before sharing, if the check ran."""
+    # Reports what was seen; never says a file is safe.
     report = result["identifiers"]
     if not report["checked"]:
         return
@@ -86,12 +96,13 @@ def print_identifier_report(result):
 
 
 def distinct_text(summary, suffix="+"):
-    # Past --values-tracked the count is a floor.
+    """Return the distinct count, with suffix when it is a floor."""
     count = f"{summary.distinct_count:,}"
     return count + suffix if summary.stopped_tracking_new_values else count
 
 
 def print_column_table(summaries, width):
+    """Print one row per column: empties, distinct count, lengths, commonest value."""
     print()
     print_header(f"  {'column':<{width}}  {'empty':>9}  {'NA-ish':>7}  {'distinct':>9}"
                  f"  {'shortest':>8}  {'longest':>7}  {'most common value':<30}  {'share':>6}")
@@ -113,6 +124,7 @@ def print_column_table(summaries, width):
 
 
 def print_quiet_columns(summaries):
+    """Print the columns that are all empty or hold one value."""
     empty = [s for s in summaries if s.is_all_empty]
     constant = [s for s in summaries if s.holds_one_value and not s.is_all_empty]
     if not empty and not constant:
@@ -136,6 +148,7 @@ def print_quiet_columns(summaries):
 
 
 def print_numbers(summaries, width):
+    """Print number counts and ranges for columns holding numbers."""
     numeric = [s for s in summaries if s.number_count]
     if not numeric:
         return
@@ -151,11 +164,8 @@ def print_numbers(summaries, width):
 
 
 def print_value_lists(summaries, values_shown):
-    """The commonest values per column, where the list says something.
-
-    A list covering under MINIMUM_LISTING_COVERAGE of rows samples a long
-    tail, so it is replaced by one line.
-    """
+    """Print the commonest values per column.
+    A list covering under MINIMUM_LISTING_COVERAGE of rows is replaced by one line."""
     print(f"\n  most common values (up to {values_shown} per column)")
     suppressed = []
     for summary in summaries:
@@ -185,6 +195,7 @@ def print_value_lists(summaries, values_shown):
 
 
 def print_report(result, values_shown=DEFAULT_VALUES_SHOWN):
+    """Print the full report for one describe_csv() result."""
     details = result["file"]
     summaries = list(result["_summaries"].values())
     width = max(len(summary.column_name) for summary in summaries)
@@ -205,7 +216,7 @@ def print_report(result, values_shown=DEFAULT_VALUES_SHOWN):
 # --- the directory index ---
 
 def index_entry(outcome):
-    """One CSV's lines in DIRECTORY_DOCUMENTATION.txt."""
+    """Return one CSV's lines for DIRECTORY_DOCUMENTATION.txt."""
     lines = [f"  {outcome['file'].name}  ({describe_bytes(outcome['file'].stat().st_size)})"]
     if not outcome["ok"]:
         lines.append(f"      COULD NOT READ: {outcome['problem']}")
@@ -249,7 +260,7 @@ def index_entry(outcome):
 
 
 def build_index(directory_to_scan, results, other_files, settings):
-    """The text of DIRECTORY_DOCUMENTATION.txt."""
+    """Return the text of DIRECTORY_DOCUMENTATION.txt."""
     scanned_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     lines = [
         "# DIRECTORY DOCUMENTATION",

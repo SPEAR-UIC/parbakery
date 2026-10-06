@@ -1,7 +1,9 @@
-"""Tests for parsing_tools/pod_logs.py.
+"""parbake/parsing_tools/tests/test_pod_logs.py - tests for pod log parsing (pod_logs.py)
 
-Run with:
-    cd parbake && pytest parsing_tools/tests -v
+Run: pytest parsing_tools/tests
+Fixture: parsing_tools/tests/fixtures/sambastack_sample.txt (three records)
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import csv
@@ -25,6 +27,7 @@ FIXTURE = Path(__file__).parent / "fixtures" / "sambastack_sample.txt"
 
 
 def rows_of(lines):
+    """Return the output row for each record in lines, fragments joined."""
     rows = []
     for record in join_partials(_parsed(read_records(lines))):
         rows.append(row_for(record)[0])
@@ -32,18 +35,20 @@ def rows_of(lines):
 
 
 def _parsed(records):
+    """Yield each record after parse_outer."""
     for record in records:
         parse_outer(record)
         yield record
 
 
 def a_record(fields, line=1):
+    """Return a parsed Record whose text is fields as JSON."""
     record = Record(line=line, text=json.dumps(fields))
     parse_outer(record)
     return record
 
 
-# --- reading lines ----------------------------------------------------------
+# --- read_records ---
 
 def test_each_line_is_one_record():
     records = list(read_records(FIXTURE.read_text().splitlines(keepends=True)))
@@ -57,7 +62,7 @@ def test_blank_lines_are_skipped_and_line_numbers_still_count_them():
 
 
 def test_a_line_number_copied_in_front_of_a_record_is_removed():
-    """As `cat -n` or `grep -n` adds when lines are copied out of a terminal."""
+    """As added by `cat -n` or `grep -n`."""
     lines = ['     1\t{"a":"1"}\n', '     2 {"a":"2"}\n', '3:{"a":"3"}\n']
     assert [record.text for record in read_records(lines)] == [
         '{"a":"1"}', '{"a":"2"}', '{"a":"3"}']
@@ -78,7 +83,7 @@ def test_a_line_that_is_not_json_keeps_its_text_and_says_why():
     assert row["parse.problems"].startswith("not-json")
 
 
-# --- the sample -------------------------------------------------------------
+# --- sample file ---
 
 def test_the_sample_splits_into_fields():
     started, usage, finished = rows_of(FIXTURE.read_text().splitlines(keepends=True))
@@ -88,7 +93,7 @@ def test_the_sample_splits_into_fields():
     assert started["log.time"] == "2026-08-13 23:59:54"
     assert started["log.level"] == "INFO"
     assert started["log.message"] == "started call"
-    # Only inside the log line's trailing JSON, and lifted out of it.
+    # These two come from the trailing JSON inside the log line.
     assert started["grpc.method"] == "SaveUsage"
     assert started["protocol"] == "grpc"
 
@@ -103,7 +108,7 @@ def test_the_sample_splits_into_fields():
     assert all(row["parse.problems"] == "" for row in (started, usage, finished))
 
 
-# --- fragments --------------------------------------------------------------
+# --- fragments (_p) ---
 
 def test_fragments_of_one_long_line_are_joined_into_the_final_record():
     base = {"filename": "/var/log/pods/a/0.log", "container": "a", "stream": "stdout"}
@@ -135,7 +140,7 @@ def test_a_fragment_with_no_end_is_kept_and_flagged():
     assert out[0].problems[0].startswith("partial-unfinished")
 
 
-# --- log line shapes --------------------------------------------------------
+# --- parse_log ---
 
 def test_a_logging_style_line_with_trailing_context():
     fields, context, shape = parse_log(
@@ -194,7 +199,7 @@ def test_a_context_value_that_disagrees_is_kept_beside_and_reported():
     assert "conflict" in row["parse.problems"]
 
 
-# --- the whole file ---------------------------------------------------------
+# --- parse_file and main ---
 
 def test_the_file_is_written_as_jsonl_and_csv(tmp_path):
     summary = parse_file(FIXTURE, tmp_path)
@@ -228,20 +233,25 @@ def test_a_missing_source_is_reported_not_raised(tmp_path, capsys):
     assert "nothing to parse" in printed
 
 
-# --- progress ---------------------------------------------------------------
+# --- progress ---
 
 class FakeTerminal:
+    """Collect written text; isatty returns is_terminal."""
     def __init__(self, is_terminal):
+        """Start empty, reporting is_terminal."""
         self.is_terminal = is_terminal
         self.written = ""
 
     def isatty(self):
+        """Return is_terminal."""
         return self.is_terminal
 
     def write(self, text):
+        """Collect text."""
         self.written += text
 
     def flush(self):
+        """Do nothing."""
         pass
 
 
@@ -266,9 +276,10 @@ def test_the_bar_fills_with_bytes_read():
     assert progress.line() == "[#####---------------]  25%   7 records"
 
 
-# --- directories ------------------------------------------------------------
+# --- directories ---
 
 def a_directory_of_exports(root):
+    """Create root with two exports and five entries that are not exports."""
     root.mkdir()
     sample = FIXTURE.read_text()
     (root / "b_export.txt").write_text(sample)
@@ -286,7 +297,7 @@ def test_a_directory_contributes_the_exports_directly_inside_it(tmp_path):
     root = a_directory_of_exports(tmp_path / "exports")
     sources, skipped = find_sources([root])
 
-    # Sorted, top level only, as parbakery.py reads a directory.
+    # Sorted, top level only: the same rule as parbakery.py.
     assert [path.name for path in sources] == ["a_export.txt", "b_export.txt"]
     assert [(path.name, why) for path, why in skipped] == [
         ("notes.txt", "its first line is not a JSON record")]
@@ -338,7 +349,7 @@ def test_two_sources_that_would_write_the_same_output_do_not_overwrite(tmp_path,
     assert "records              3" in printed.out
 
 
-# --- parallel ---------------------------------------------------------------
+# --- parallel ---
 
 def test_several_files_in_parallel_write_what_one_at_a_time_writes(tmp_path):
     from parsing_tools.pod_logs import parse_in_parallel
@@ -367,6 +378,7 @@ def test_the_workers_option_is_passed_through(tmp_path, capsys, monkeypatch):
     seen = {}
 
     def record_workers(jobs, workers=None):
+        """Record the workers argument and parse serially."""
         seen["workers"] = workers
         return [parse_file(source, out) for source, out in jobs]
 

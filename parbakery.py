@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Document a directory of CSV files.
+"""parbake/parbakery.py - document every CSV in a directory
 
     python3 parbakery.py DIR [--full | --preview N] [--out DIR] [@flags.args]
+Per CSV: a text report, a par-baked Croissant and its Markdown.
+Per directory: an index listing every file.
 
-Writes a report and a par-baked Croissant per CSV, and an index listing every
-file in the directory. See README.md.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import contextlib
@@ -41,7 +42,7 @@ from workers import apply, describe_error, run_pool, send, worker_count
 
 @dataclass
 class Run:
-    """What every file in a run is read with. Plain data, so it pickles."""
+    """Settings every file in a run is read with; plain data, so it pickles."""
     output_directory: Path
     settings: dict
     checkpoint_directory: Optional[Path] = None
@@ -49,6 +50,7 @@ class Run:
     staging_root: Optional[Path] = None
 
     def checkpoints(self):
+        """Return a CheckpointStore, disabled when there is no directory."""
         return CheckpointStore(self.checkpoint_directory,
                                enabled=self.checkpoint_directory is not None,
                                every_rows=self.checkpoint_every)
@@ -56,11 +58,8 @@ class Run:
 
 def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
                      checkpoints=None, record_as=None):
-    """Describe one CSV and write its outputs. Never raises: a failure is
-    returned, so one bad file does not stop the directory.
-
-    record_as is the original when csv_file is a local copy; outputs name it.
-    """
+    """Describe one CSV, write its outputs, return its outcome; never raise.
+    record_as: the original when csv_file is a local copy; outputs are named after it."""
     recorded = record_as or csv_file
     outputs = expected_outputs(output_directory, recorded, not settings.get("skip_croissant"))
     report_path = outputs["report"]
@@ -87,7 +86,7 @@ def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
     with open(report_path, "w", encoding="utf-8") as handle, contextlib.redirect_stdout(handle):
         print_report(result, settings["values_shown"])
 
-    # The report is written; a Croissant failure is recorded, not raised.
+    # A Croissant failure is recorded, not raised: the report is already written.
     croissant_path = outputs.get("croissant")
     markdown_path = croissant_problem = None
     if croissant_path:
@@ -118,7 +117,7 @@ def describe_one_csv(csv_file, output_directory, settings, on_progress=None,
 
 
 def finished_fields(outcome):
-    """How a finished file is shown on the display."""
+    """Return the display fields for a finished file."""
     if not outcome["ok"]:
         return {"state": "failed", "note": outcome["problem"][:60]}
     note = [f"{outcome['column_count']} cols"]
@@ -132,7 +131,7 @@ def finished_fields(outcome):
 
 
 def estimated_rows_for(path, settings):
-    """Rows the bar fills towards: a preview stops at its limit."""
+    """Return the row estimate for the bar, capped at the preview limit."""
     estimate = estimate_row_count(path)
     if settings["preview_rows"] is not None and estimate is not None:
         return min(estimate, settings["preview_rows"])
@@ -140,12 +139,12 @@ def estimated_rows_for(path, settings):
 
 
 def describe_file(csv_file, run, report):
-    """Copy if staging, describe, and tell the display through report()."""
+    """Copy if staging, describe the file, report progress through report()."""
     if run.staging_root:
         report("copying")
     with staged_copy(run.staging_root, csv_file) as (path, problem):
         if run.staging_root:
-            # Cheap from the local copy, so not done up front.
+            # Estimated here: cheap on the local copy, slow on the shared filesystem.
             report("estimate", estimated_rows_for(path, run.settings))
         report("start")
         outcome = describe_one_csv(
@@ -159,11 +158,13 @@ def describe_file(csv_file, run, report):
 
 
 def describe_in_worker(job, messages):
+    """Describe one (csv_file, run) job in a worker process."""
     csv_file, run = job
     return describe_file(csv_file, run, partial(send, messages, csv_file.name))
 
 
 def run_in_parallel(csv_files, run, workers, display):
+    """Describe the files in a worker pool; return outcomes in file order."""
     futures = run_pool(describe_in_worker, [(csv_file, run) for csv_file in csv_files],
                        workers, display)
     results = []
@@ -171,7 +172,7 @@ def run_in_parallel(csv_files, run, workers, display):
         try:
             results.append(future.result())
         except Exception as problem:
-            # The worker died rather than returning a failure.
+            # The worker died instead of returning a failure.
             report_path = expected_outputs(run.output_directory, csv_file)["report"]
             results.append({"file": csv_file, "ok": False,
                             "problem": f"worker failed: {describe_error(problem)}",
@@ -182,19 +183,21 @@ def run_in_parallel(csv_files, run, workers, display):
 
 
 def report_to_display(display, name, kind, payload=0, seconds=0.0):
+    """Apply one progress message to the display and redraw."""
     apply(display, (kind, name, payload, seconds))
     display.draw(force=kind in ("copying", "finished"))
 
 
 def run_one_at_a_time(csv_files, run, display):
-    """The same work in this process: --workers 1, and easier to debug."""
+    """Describe the files in this process, in order (--workers 1)."""
     return [describe_file(csv_file, run, partial(report_to_display, display, csv_file.name))
             for csv_file in csv_files]
 
 
 def announce(directory_to_scan, to_read, skipped, other_files, settings, workers,
              checkpoint_directory, staging, skip_existing):
-    # Said up front: a silent run over a thousand files looks hung.
+    """Print what the run will do before it starts."""
+    # A silent run over a thousand files looks hung.
     print(f"Scanning {directory_to_scan}")
     print(f"  {len(to_read) + len(skipped)} CSV file(s), {len(other_files)} other file(s)")
     if skip_existing:
@@ -220,8 +223,8 @@ def announce(directory_to_scan, to_read, skipped, other_files, settings, workers
 
 
 def read_files(csv_files, run, workers, staging_parent, stage_locally):
-    # Estimated per worker from its local copy when staging, to keep the
-    # parent off the slow filesystem.
+    """Describe the files with a progress display; return their outcomes."""
+    # Staging: each worker estimates from its local copy, not the slow filesystem.
     estimates = {} if stage_locally else {
         csv_file.name: estimated_rows_for(csv_file, run.settings) for csv_file in csv_files}
     display = ProgressDisplay([csv_file.name for csv_file in csv_files], estimates,
@@ -247,10 +250,7 @@ def read_files(csv_files, run, workers, staging_parent, stage_locally):
 def document_directory(directory_to_scan, output_directory, settings, workers=1,
                        checkpoint_directory=None, checkpoint_every=CHECKPOINT_EVERY_ROWS,
                        stage_locally=False, staging_parent=None, skip_existing=False):
-    """Document every CSV in a directory and write the index.
-
-    Returns (results, other_files).
-    """
+    """Document every CSV in a directory, write the index; return (results, other_files)."""
     output_directory.mkdir(parents=True, exist_ok=True)
     csv_files, other_files = find_files(directory_to_scan)
     want_croissant = not settings.get("skip_croissant")
@@ -267,7 +267,7 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
     results = read_files(to_read, run, workers, staging_parent, stage_locally) if to_read else []
 
     if skipped:
-        # Back in directory order, with entries from the previous run.
+        # Merge in previous-run entries, back in directory order.
         by_file = {outcome["file"]: outcome for outcome in results}
         for csv_file in skipped:
             by_file[csv_file] = outcome_from_previous_run(output_directory, csv_file,
@@ -279,7 +279,7 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
                           encoding="utf-8")
 
     failed = [outcome for outcome in results if not outcome["ok"]]
-    # Kept after a failure, so the next run carries on.
+    # Checkpoints are kept after a failure, so the next run carries on.
     if checkpoint_directory and not failed:
         CheckpointStore(checkpoint_directory).clear()
 
@@ -297,6 +297,7 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
 
 
 def main():
+    """Parse the command line and document the directory."""
     parser = make_parser(__doc__.splitlines()[0])
     parser.add_argument("directory", nargs="?", default=".", type=directory,
                         help="directory to document (default: the current one)")

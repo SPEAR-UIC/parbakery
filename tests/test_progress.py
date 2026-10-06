@@ -1,10 +1,9 @@
-"""Tests for progress.py.
+"""parbake/tests/test_progress.py - tests for the progress display (progress.py)
 
-The display is drawn from plain values, so it can be checked without a terminal.
+Run: pytest tests/test_progress.py
+A FakeTerminal stream stands in for a tty; pyte is optional.
 
-Run with:
-
-    pytest tests/test_progress.py -v
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import io
@@ -23,7 +22,7 @@ from progress import (
 )
 
 
-# --- the bar --------------------------------------------------------------
+# --- render_bar ---
 
 @pytest.mark.parametrize("fraction, expected", [
     (0.0, "-" * 20),
@@ -35,19 +34,17 @@ def test_bar_fills_in_proportion(fraction, expected):
 
 
 def test_an_unknown_fraction_is_drawn_as_unknown():
-    """A file whose row count we could not estimate should not show a made-up
-    percentage."""
     assert render_bar(None) == "?" * BAR_WIDTH
 
 
 @pytest.mark.parametrize("fraction", [-0.5, 1.5])
 def test_the_bar_cannot_overflow(fraction):
-    """Row estimates are approximate, so a file can read past 100%."""
+    """Row estimates are approximate, so reads can pass 100%."""
     bar = render_bar(fraction)
     assert len(bar) == BAR_WIDTH
 
 
-# --- durations and names --------------------------------------------------
+# --- durations and names ---
 
 @pytest.mark.parametrize("seconds, expected", [
     (5, "5s"), (45, "45s"), (90, "1m30s"), (3700, "1h01m"), (7325, "2h02m"),
@@ -57,7 +54,7 @@ def test_durations_stay_short(seconds, expected):
 
 
 def test_a_long_name_is_trimmed_from_the_left():
-    """The end of a filename is the part that distinguishes it."""
+    """The end of a filename is the part that tells files apart."""
     trimmed = truncate_start("ANL-ALCF-DJC-POLARIS_20220809_20221231.csv", 25)
     assert len(trimmed) == 25
     assert trimmed.endswith("20221231.csv")
@@ -67,7 +64,7 @@ def test_a_short_name_is_left_alone():
     assert truncate_start("jobs.csv", 25) == "jobs.csv"
 
 
-# --- one file's state -----------------------------------------------------
+# --- FileProgress ---
 
 def test_a_waiting_file_says_so():
     progress = FileProgress("jobs.csv", estimated_rows=100)
@@ -82,7 +79,7 @@ def test_progress_is_shown_against_the_estimate():
 
 
 def test_a_file_past_its_estimate_is_capped_at_full():
-    """Estimates are approximate; a bar that reads 130% looks broken."""
+    """Case: 130 rows read against an estimate of 100."""
     progress = FileProgress("jobs.csv", estimated_rows=100)
     progress.state = "reading"
     progress.rows_read = 130
@@ -94,7 +91,7 @@ def test_a_file_with_no_estimate_has_no_fraction():
     progress.state = "reading"
     progress.rows_read = 500
     assert progress.fraction is None
-    assert "500" in progress.line(1, 1, 20)      # the row count still shows
+    assert "500" in progress.line(1, 1, 20)
 
 
 def test_a_finished_file_is_full_even_if_the_estimate_was_wrong():
@@ -112,12 +109,13 @@ def test_a_failed_file_says_so():
     assert "FAILED" in line and "ParserError" in line
 
 
-# --- the display ----------------------------------------------------------
+# --- ProgressDisplay ---
 
 class FakeTerminal(io.StringIO):
-    """A stream that claims to be a terminal, so the redraw path can be tested."""
+    """StringIO that reports itself as a terminal."""
 
     def isatty(self):
+        """Return True."""
         return True
 
 
@@ -125,7 +123,7 @@ CONTROL = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\r")
 
 
 def visible_lines(text):
-    """What a frame shows, with the cursor movement and clearing taken out."""
+    """Return the non-blank lines of a frame with control codes removed."""
     return [line for line in CONTROL.sub("", text).splitlines() if line.strip()]
 
 
@@ -142,23 +140,21 @@ def test_the_display_has_one_line_per_file():
 
 
 def test_redrawing_moves_the_cursor_back_up_over_the_last_frame():
-    """Otherwise each refresh would append a new block and the terminal would
-    scroll away."""
+    """Otherwise each refresh appends a new block."""
     stream = FakeTerminal()
     display = ProgressDisplay(["a.csv", "b.csv"], stream=stream,
                               show_resources=False)
 
     display.draw(force=True)
     first_frame = stream.getvalue()
-    assert not re.search(r"\x1b\[\d+A", first_frame)   # nothing to move back over yet
+    assert not re.search(r"\x1b\[\d+A", first_frame)
 
     display.draw(force=True)
-    assert "\x1b[2A" in stream.getvalue()      # up two lines, one per file
+    assert "\x1b[2A" in stream.getvalue()      # one line per file
 
 
 def test_redrawing_covers_the_resource_line_too():
-    """The frame is taller with the resource header, and the cursor has to go
-    back over all of it or the display walks down the screen."""
+    """Otherwise the display walks down the screen."""
     stream = FakeTerminal()
     display = ProgressDisplay(["a.csv", "b.csv"], stream=stream,
                               show_resources=True)
@@ -169,13 +165,13 @@ def test_redrawing_covers_the_resource_line_too():
 
 
 def test_drawing_is_rate_limited():
-    """Redrawing on every message would cost more than the work being measured."""
+    """Redrawing on every message costs more than the work being measured."""
     stream = FakeTerminal()
     display = ProgressDisplay(["a.csv"], stream=stream)
 
     display.draw(force=True)
     length_after_first = len(stream.getvalue())
-    display.draw()                              # too soon, should be ignored
+    display.draw()                              # within REDRAW_SECONDS
     assert len(stream.getvalue()) == length_after_first
 
 
@@ -188,14 +184,12 @@ def test_updates_reach_the_right_file():
 
 
 def test_an_update_for_an_unknown_file_is_ignored():
-    """A stray message must not crash a run that is otherwise going fine."""
     display = ProgressDisplay(["a.csv"], stream=io.StringIO())
     display.update("nonexistent.csv", state="reading")
 
 
 def test_the_clock_starts_when_a_file_starts():
-    """Timed by the display, not by the worker's messages -- those only arrive
-    when a batch finishes, which would leave a slow file looking frozen."""
+    """Worker messages arrive per batch, so a slow file would look frozen."""
     display = ProgressDisplay(["a.csv"], stream=io.StringIO())
     assert display.by_name["a.csv"].started_at is None
 
@@ -211,7 +205,7 @@ def test_a_finished_file_reports_the_workers_time_not_ours():
 
 
 def test_redrawing_is_off_when_the_output_is_not_a_terminal():
-    """Cursor-movement codes in a log file are worse than no progress at all."""
+    """Cursor codes in a log file are worse than no progress."""
     display = ProgressDisplay(["a.csv"], stream=io.StringIO())
     assert display.can_redraw is False
 
@@ -222,21 +216,20 @@ def test_a_non_terminal_reports_each_file_once_when_it_finishes():
 
     display.update("a.csv", state="reading")
     display.draw(force=True)
-    assert stream.getvalue() == ""            # nothing while it is still going
+    assert stream.getvalue() == ""
 
     display.update("a.csv", state="done", rows_read=10, seconds=1.0)
     display.draw(force=True)
     assert "done" in stream.getvalue()
 
-    display.draw(force=True)                  # and not a second time
+    display.draw(force=True)
     assert stream.getvalue().count("done") == 1
 
 
-# --- the key --------------------------------------------------------------
+# --- DISPLAY_KEY ---
 
 def test_the_key_explains_every_word_the_display_uses():
-    """A word in the display with no entry in the key is jargon nobody can look
-    up. "dull" got shipped that way, and this is the test that would have caught it."""
+    """Measured case: "dull" shipped with no key entry."""
     from progress import DISPLAY_KEY
 
     explained = {line.split()[0] for line in DISPLAY_KEY}
@@ -254,7 +247,7 @@ def test_the_key_prints_each_term_with_its_meaning():
         assert term in text
 
 
-# --- the resource line ----------------------------------------------------
+# --- ResourceMonitor ---
 
 def test_the_resource_line_reports_workers_memory_and_cpu():
     from progress import ResourceMonitor
@@ -266,23 +259,20 @@ def test_the_resource_line_reports_workers_memory_and_cpu():
 
 
 def test_the_worker_count_is_told_not_guessed():
-    """The tree also holds a forkserver and a manager, which are not workers.
-    Counting processes and calling them workers reported 2 for a 4-worker run."""
+    """Measured case: counting processes reported 2 workers for a 4-worker run."""
     from progress import ResourceMonitor
 
     assert "4 worker(s)" in ResourceMonitor().line(workers=4)
-    assert "process(es)" in ResourceMonitor().line()     # honest when not told
+    assert "process(es)" in ResourceMonitor().line()
 
 
 def test_cpu_is_a_rate_not_a_running_total():
-    """Time used only ever goes up, so it says nothing about what the run is
-    doing now. Cores busy rises while reading and falls while waiting."""
     import time
 
     from progress import ResourceMonitor
 
     monitor = ResourceMonitor()
-    assert monitor.sample()["cores_busy"] is None       # no rate from one sample
+    assert monitor.sample()["cores_busy"] is None
 
     start = time.monotonic()
     while time.monotonic() - start < 0.3:
@@ -290,18 +280,17 @@ def test_cpu_is_a_rate_not_a_running_total():
     busy = monitor.sample()["cores_busy"]
     assert busy is not None and busy > 0.1, f"expected a core to look busy, got {busy}"
 
-    time.sleep(0.3)                                      # now do nothing
+    time.sleep(0.3)
     assert monitor.sample()["cores_busy"] < busy
 
 
 def test_a_worker_finishing_cannot_make_the_rate_negative():
-    """CPU is tracked per process. Summing the tree and diffing the totals would
-    go negative the moment a worker exited and took its time out of the sum."""
+    """Diffing a summed total goes negative when a worker exits."""
     from progress import ResourceMonitor
 
     monitor = ResourceMonitor()
     monitor.sample()
-    monitor._cpu_by_pid[999_999] = 5.0      # a process that will not appear again
+    monitor._cpu_by_pid[999_999] = 5.0      # a pid that will not appear again
     monitor._cpu_total = sum(monitor._cpu_by_pid.values())
 
     assert monitor.sample()["cores_busy"] >= 0
@@ -326,10 +315,10 @@ def test_the_resource_line_appears_above_the_bars():
 
 
 def test_a_process_that_has_gone_is_skipped_not_raised():
-    """Workers come and go between being listed and being read."""
+    """A worker can exit between being listed and being read."""
     from progress import ResourceMonitor, process_tree
 
-    assert process_tree(999_999_999) == []      # no such process, no exception
+    assert process_tree(999_999_999) == []
     assert ResourceMonitor(999_999_999).sample()["processes"] == 0
 
 
@@ -342,10 +331,7 @@ def test_a_sample_counts_memory_across_the_tree():
 
 
 def test_the_tree_reaches_grandchildren_not_just_children():
-    """Workers are started through a forkserver, so they are grandchildren.
-    Walking one level found the forkserver and the manager -- two small idle
-    processes -- and missed every worker, reporting 137 MB for a run using 740.
-    """
+    """Measured case: walking one level reported 137 MB for a run using 740."""
     import os
     import subprocess
     import sys
@@ -353,7 +339,7 @@ def test_the_tree_reaches_grandchildren_not_just_children():
 
     from progress import process_tree
 
-    # a child that itself has a child, mirroring main -> forkserver -> worker
+    # Mirrors main -> forkserver -> worker.
     grandparent = subprocess.Popen(
         [sys.executable, "-c",
          "import subprocess,sys,time;"
@@ -371,20 +357,17 @@ def test_the_tree_reaches_grandchildren_not_just_children():
         grandparent.wait()
 
 
-# --- more files than screen -----------------------------------------------
-#
-# Redrawing works by moving the cursor up over the previous frame. The cursor
-# cannot go above the top of the screen, so a frame taller than the terminal
-# leaves it in the wrong place and the display scrolls away every refresh --
-# which on a run over a thousand files looks like the screen flickering.
+# --- more files than screen rows ---
+# The cursor cannot move above the screen top, so a taller frame scrolls on every redraw.
 
 def many_files(count=1226):
+    """Return count compressed CSV names."""
     return [f"syslog-2024-{number:04d}.csv.gz" for number in range(count)]
 
 
 @pytest.fixture
 def short_terminal(monkeypatch):
-    """Pretend the terminal is 24 lines tall, whatever is running the tests."""
+    """Patch the terminal size to 100x24 and return the row count."""
     import progress
     size = os.terminal_size((100, 24))
     monkeypatch.setattr(progress.shutil, "get_terminal_size", lambda _fallback=None: size)
@@ -433,23 +416,18 @@ def test_every_file_is_still_accounted_for_when_most_are_hidden(short_terminal):
 
 
 def test_a_short_list_is_shown_in_full_as_before(short_terminal):
-    """The windowing must not disturb runs that already fit on screen."""
     stream = FakeTerminal()
     display = ProgressDisplay(["a.csv", "b.csv", "c.csv"], stream=stream,
                               show_resources=False)
     display.draw(force=True)
 
     written = visible_lines(stream.getvalue())
-    assert len(written) == 3               # no summary line, no "more below"
+    assert len(written) == 3
     assert not any("files:" in line for line in written)
 
 
 def test_one_slow_file_does_not_pin_the_display(short_terminal):
-    """A window chosen by position would sit on the straggler and look frozen.
-
-    File 0 is still being read while files 1-800 have come and gone and 801
-    onwards are live. The files moving right now have to be on screen.
-    """
+    """Case: file 0 still reading, 1-800 done, 801 onwards live."""
     names = many_files()
     stream = FakeTerminal()
     display = ProgressDisplay(names, stream=stream, show_resources=False, workers=250)
@@ -465,13 +443,13 @@ def test_one_slow_file_does_not_pin_the_display(short_terminal):
     display.draw(force=True)
     written = stream.getvalue()
 
-    assert names[0] in written             # the straggler is still visible
-    assert names[801] in written           # and so is what is moving now
+    assert names[0] in written
+    assert names[801] in written
     assert written.count("\n") <= short_terminal
 
 
 def test_finishing_files_are_shown_when_there_is_room(short_terminal):
-    """With few workers there is space left over; recent completions fill it."""
+    """With few workers, recent completions fill the spare rows."""
     names = many_files()
     stream = FakeTerminal()
     display = ProgressDisplay(names, stream=stream, show_resources=False, workers=8)
@@ -485,7 +463,7 @@ def test_finishing_files_are_shown_when_there_is_room(short_terminal):
     display.draw(force=True)
     written = stream.getvalue()
 
-    assert names[1200] in written          # being read
+    assert names[1200] in written
     assert names[1199] in written          # finished most recently
     assert "done" in written
     assert written.count("\n") <= short_terminal
@@ -499,23 +477,14 @@ def test_a_file_records_when_it_finished():
 
 
 def test_the_resource_line_is_not_read_on_the_redraw_clock():
-    """Walking every worker's /proc five times a second is work not spent reading.
-
-    The two rates are deliberately different: the display redraws several times
-    a second, the resource figures are refreshed every few seconds.
-    """
+    """Walking every worker's /proc on each redraw takes time from reading."""
     from progress import REDRAW_SECONDS, RESOURCE_SECONDS
     assert RESOURCE_SECONDS > REDRAW_SECONDS
     assert RESOURCE_SECONDS >= 5.0
 
 
-# --- fitting the terminal -------------------------------------------------
-#
-# A line wider than the terminal wraps onto a second row. The next redraw moves
-# the cursor up one row per line, lands short of the top, and leaves a copy of
-# the previous frame behind -- which is what "it blinks around and repeats
-# things" was, in an 80-column window. Measured before the fix: at 80 columns a
-# reading line was 89 characters and a finished line 121.
+# --- terminal width ---
+# A wrapped line makes the cursor-up redraw land short and leave a stale frame behind.
 
 LONG_NAMES = ["ANL-ALCF-MACHINESTATUS-THETAGPU_20200922_20201231.csv",
               "aurora_crayex_telemetry_power_2024-05-02.csv",
@@ -523,12 +492,14 @@ LONG_NAMES = ["ANL-ALCF-MACHINESTATUS-THETAGPU_20200922_20201231.csv",
 
 
 def terminal_of(monkeypatch, columns, rows=24):
+    """Patch the terminal size to columns x rows."""
     import progress
     size = os.terminal_size((columns, rows))
     monkeypatch.setattr(progress.shutil, "get_terminal_size", lambda _fallback=None: size)
 
 
 def busy_display(stream, workers=250):
+    """Return a display of LONG_NAMES with one file reading and one done."""
     display = ProgressDisplay(LONG_NAMES, stream=stream, show_resources=True, workers=workers)
     display.update(LONG_NAMES[0], state="reading", rows_read=123_456_789,
                    estimated_rows=500_000_000)
@@ -539,6 +510,7 @@ def busy_display(stream, workers=250):
 
 @pytest.mark.parametrize("columns", [60, 80, 100, 120, 160])
 def test_no_line_is_wider_than_the_terminal(monkeypatch, columns):
+    """Measured case: at 80 columns a reading line was 89 chars, a finished line 121."""
     terminal_of(monkeypatch, columns)
     stream = FakeTerminal()
     busy_display(stream).draw(force=True)
@@ -548,7 +520,7 @@ def test_no_line_is_wider_than_the_terminal(monkeypatch, columns):
 
 
 def test_the_bar_and_share_survive_in_a_narrow_terminal(monkeypatch):
-    """Names give way first, so the progress itself is what stays on screen."""
+    """Names are cut first."""
     terminal_of(monkeypatch, 80)
     stream = FakeTerminal()
     busy_display(stream).draw(force=True)
@@ -558,7 +530,7 @@ def test_the_bar_and_share_survive_in_a_narrow_terminal(monkeypatch):
 
 
 def test_a_finished_line_keeps_its_time_in_a_narrow_terminal(monkeypatch):
-    """Only the note, which has no fixed length, may be cut."""
+    """Only the note may be cut."""
     terminal_of(monkeypatch, 80)
     stream = FakeTerminal()
     busy_display(stream).draw(force=True)
@@ -578,7 +550,7 @@ def test_a_note_is_cut_readably_or_left_out(monkeypatch, columns):
     finished = next(line for line in visible_lines(stream.getvalue()) if "[2/3]" in line)
     note = finished.split("1h02m", 1)[1]
     assert finished.count("1h02m") == 1
-    assert note == "" or note.startswith("  ")         # nothing glued to the time
+    assert note == "" or note.startswith("  ")
     shown = note.strip().rstrip("…")
     assert shown == "" or len(shown) >= 7 or "…" not in note
 
@@ -587,17 +559,17 @@ def test_fit_line_prefers_whole_fields():
     from progress import fit_line
     line = "  [1/3] a.csv  [####]   done   250,000 rows      4s  20 cols, 3 constant"
     at_time = line.index("4s") + 2
-    assert fit_line(line, at_time) == line[:at_time]                 # ends on the time
+    assert fit_line(line, at_time) == line[:at_time]
     assert fit_line(line, at_time + 3).endswith("4s")                # stub dropped
-    assert fit_line(line, at_time + 12) == line[:at_time + 11] + "…" # enough to show
+    assert fit_line(line, at_time + 12) == line[:at_time + 11] + "…"
     assert fit_line(line, len(line)) == line
-    # A single space is inside the note, so a cut there still says it is cut.
+    # A single space is inside the note, so the cut is still marked.
     inside = line.index("3 constant") - 1
     assert fit_line(line, inside).endswith("…")
 
 
 def test_a_redraw_never_blanks_the_frame_before_writing_it(monkeypatch):
-    """Clearing the whole area and then writing showed the screen empty for a moment."""
+    """Clearing first, then writing, showed an empty screen for a moment."""
     terminal_of(monkeypatch, 100)
     stream = FakeTerminal()
     display = busy_display(stream)
@@ -607,8 +579,8 @@ def test_a_redraw_never_blanks_the_frame_before_writing_it(monkeypatch):
     display.draw(force=True)
 
     frame = stream.getvalue()
-    assert frame.index("\x1b[J") > frame.rindex("\n")     # only after the last line
-    assert frame.count("\x1b[K") == len(visible_lines(frame)) + 1   # every line, and the blank
+    assert frame.index("\x1b[J") > frame.rindex("\n")
+    assert frame.count("\x1b[K") == len(visible_lines(frame)) + 1   # each line plus the blank
 
 
 def test_a_narrowed_window_is_fitted_on_the_next_frame(monkeypatch):
@@ -625,7 +597,7 @@ def test_a_narrowed_window_is_fitted_on_the_next_frame(monkeypatch):
 
 
 def test_a_real_terminal_shows_each_file_once_after_many_frames(monkeypatch):
-    """The failure itself, through a terminal emulator: no frame is left behind."""
+    """Run through the pyte terminal emulator."""
     pyte = pytest.importorskip("pyte")
     columns, rows = 80, 24
     terminal_of(monkeypatch, columns, rows)

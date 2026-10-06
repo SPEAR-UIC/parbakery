@@ -1,9 +1,14 @@
-"""Tunable constants. NOTES.md says how the measured ones were chosen."""
+"""parbake/settings.py - tunable constants
+
+NOTES.md: how the measured values were chosen.
+Every module imports this first, so it holds the Python version check.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+"""
 
 import sys
 
-# Here because every module imports this first, so the message comes before
-# anything fails confusingly.
+# Here so the message comes before anything fails confusingly.
 if sys.version_info < (3, 8):
     raise SystemExit(
         "parbake needs Python 3.8 or newer; this is "
@@ -16,8 +21,7 @@ if sys.version_info < (3, 8):
 
 # --- which files are read ---
 
-# What pandas decompresses from the name. Not zip: choosing a member of an
-# archive is a judgement.
+# What pandas decompresses from the name. Not zip: picking an archive member is a judgement.
 COMPRESSION_SUFFIXES = (".gz", ".bz2", ".xz")
 
 # Longest first, so ".csv.gz" wins over ".csv".
@@ -54,8 +58,8 @@ NULL_LIKE_TEXT = frozenset({"na", "n/a", "null", "nan", "none"})
 # Distinct values tracked per column. Past it the distinct count is a floor.
 DEFAULT_VALUES_TRACKED = 1000
 
-# Share of ALL rows, blanks included, one value must cover for a column to
-# be constant. The margin allows a few stray rows.
+# Share of all rows, blanks included, one value must cover for a constant column.
+# Below 1.0 to allow a few stray rows.
 SINGLE_VALUE_THRESHOLD = 0.99
 
 

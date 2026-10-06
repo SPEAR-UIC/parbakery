@@ -1,8 +1,9 @@
-"""A measured CSV as a par-baked Croissant: machine generated, unreviewed.
+"""parbake/parbaked_croissant.py - a measured CSV as a par-baked Croissant, unreviewed
 
-It fails validation on purpose, since "it validates" reads as "it is done";
-NOTES.md has the ladder of errors a person works through. Nothing here is
-named .croissant.json, which is for a file a person has finished.
+Fails Croissant validation on purpose; NOTES.md lists the errors to work through.
+Never named .croissant.json: that suffix is for a file a person has finished.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import datetime
@@ -14,10 +15,10 @@ from sources import dataset_stem
 
 GENERATED_BY = "parbake 0.1"
 
-# Not a real version: it is what makes the file fail, and people read it too.
+# Not a real version: it makes the file fail validation, and people read it.
 PARBAKED_CONFORMS_TO = "http://mlcommons.org/croissant/PARBAKED-DO-NOT-SUBMIT"
 
-# On the dataset and every field, so nobody skimming can miss it.
+# On the dataset, the file object and the record set.
 BANNER = (
     "PAR-BAKED. MACHINE GENERATED. NOT REVIEWED BY A HUMAN. "
     "DO NOT CITE. DO NOT SUBMIT. DO NOT PUBLISH."
@@ -80,8 +81,7 @@ CROISSANT_CONTEXT = {
     "transform": "cr:transform",
 }
 
-# Measurements copied into the non-standard block, kept out of the fields:
-# mapping one into a schema slot would be the guess this tool avoids.
+# Copied to the non-standard block, not the fields: a schema slot would be a guess.
 MEASUREMENT_KEYS = (
     "position", "rows_seen", "empty_count", "null_like_text_count", "distinct_count",
     "distinct_count_is_at_least", "shortest_value_length", "longest_value_length",
@@ -91,13 +91,12 @@ MEASUREMENT_KEYS = (
 
 
 def build_parbaked_croissant(result):
-    """Only what can be measured: the file, its size, the columns in order.
+    """Return the par-baked Croissant dict: file, size, columns in order.
     No types, meanings or descriptions."""
     file_details = result["file"]
     filename = Path(file_details["path"]).name
 
-    # cr:FileObject, not sc:: one extra error while par-baked, 35 fewer
-    # confusing ones later (NOTES.md).
+    # cr:FileObject, not sc:: one error now, 35 fewer later (NOTES.md).
     file_object = {
         "@type": "cr:FileObject",
         "@id": filename,
@@ -114,8 +113,7 @@ def build_parbaked_croissant(result):
             "@type": "cr:Field",
             "@id": f"records/{column_name}",
             "name": column_name,
-            # No dataType: guessing one is a judgement, and its absence is
-            # part of why the file fails validation.
+            # No dataType: a type is a human judgement; its absence fails validation.
             "description": FIELD_PLACEHOLDER,
             "source": {
                 "fileObject": {"@id": filename},
@@ -147,6 +145,7 @@ def build_parbaked_croissant(result):
 
 
 def dataset_description(result):
+    """Return the dataset description: banner, scope, outstanding work."""
     file_details = result["file"]
     return (
         f"{BANNER}\n\n"
@@ -163,6 +162,7 @@ def dataset_description(result):
 
 
 def provenance(result):
+    """Return the _parbake block: status, source, scope and check results."""
     file_details = result["file"]
     return {
         "status": "PAR-BAKED -- MACHINE GENERATED, NOT REVIEWED BY A HUMAN",
@@ -188,7 +188,7 @@ def provenance(result):
 
 
 def write_parbaked_croissant(result, output_path):
-    """Write it, and return the document."""
+    """Write the par-baked Croissant to output_path; return the document."""
     document = build_parbaked_croissant(result)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
@@ -196,6 +196,6 @@ def write_parbaked_croissant(result, output_path):
 
 
 def render_parbaked_markdown(document, renderer=croissant_to_md):
-    """The same renderer as finished documents, so a par-baked one reads as an
-    unfinished version of the real thing. `renderer` is for tests."""
+    """Return the document as Markdown, with the renderer used for finished ones."""
+    # renderer is a parameter for tests.
     return renderer.render_markdown(document)

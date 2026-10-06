@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Pull the distinct values of one column out of every CSV in a directory.
+"""parbake/utilities/unique_extractor.py - distinct values of one column across a directory of CSVs
 
     python3 utilities/unique_extractor.py DIR --column USERNAME --out values.csv
+Output: a one-column CSV, header first; values exactly as written, blanks kept.
+Written per file as each finishes: a value repeats once per file holding it.
+dedupe_values.py removes the repeats.
 
-Each file's distinct values are written as it finishes, so a value found in
-several files appears once per file; dedupe_values.py reduces them. The output
-is a one-column CSV, header first, so values with commas or newlines survive.
-Values are text exactly as written: "NA" stays "NA", and blanks are kept.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import csv
@@ -29,7 +29,7 @@ from workers import describe_error, run_pool, send, worker_count  # noqa: E402
 
 
 def distinct_values(job, messages):
-    """One file's distinct values in the column. Runs in a worker."""
+    """Return one file's distinct values in the column; runs in a worker."""
     csv_file, column, separator, staging_root = job
     report = partial(send, messages, csv_file.name)
     started = time.monotonic()
@@ -66,7 +66,7 @@ def distinct_values(job, messages):
 
 
 def write_values(writer, output, outcomes, job, future):
-    """Write one finished file's values. Only the parent writes."""
+    """Write one finished file's values and record its outcome; parent only."""
     try:
         outcome = future.result()
     except Exception as problem:
@@ -79,6 +79,7 @@ def write_values(writer, output, outcomes, job, future):
 
 
 def main():
+    """Parse the command line, read every file, write the values."""
     parser = make_parser(__doc__.splitlines()[0])
     parser.add_argument("directory", type=directory,
                         help="directory of CSVs (subdirectories are not entered)")

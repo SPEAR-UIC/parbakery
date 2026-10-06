@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Reduce unique_extractor.py's output to each value once, sorted.
+"""parbake/utilities/dedupe_values.py - reduce unique_extractor.py output to each value once, sorted
 
     python3 utilities/dedupe_values.py values.csv [--out unique.csv]
+Read as CSV, not sort -u: a value may hold a newline.
+Every distinct value is held in memory.
 
-Read as CSV, not with sort -u, since a value may hold a newline. Every
-distinct value is held in memory.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 """
 
 import argparse
@@ -14,6 +15,7 @@ from contextlib import nullcontext
 
 
 def main():
+    """Parse the command line, read the values, write them deduplicated."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("values_csv", help="a file written by unique_extractor.py")
     parser.add_argument("--out", help="where to write the distinct values (default: stdout)")
