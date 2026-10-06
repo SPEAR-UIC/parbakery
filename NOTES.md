@@ -778,9 +778,3 @@ next dataset, which is what decides whether a multi-hour pass is worth running.
   175–200 MB per worker that is about 50 GB, and with `--batch-local-copies` it
   is also 250 concurrent copies. Needs a decision: cap it, or warn loudly with
   the projected memory.
-- `bakery/knowledge.py` is written and tested but not yet wired into the baking
-  flow — nothing asks "what machine is this" or offers a remembered answer.
-- `bakery/` is not under version control at all.
-- `parbake/.git` is three commits deep, the last being `91cb372`; everything
-  after it — staging, `--skip-existing`, the display fixes, the knowledge store —
-  is uncommitted.
