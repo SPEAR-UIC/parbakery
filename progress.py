@@ -1,10 +1,11 @@
-"""Progress display for several files at once, one line per file.
+"""parbake/progress.py - progress display for several files at once, one line per file
 
     [1/4] POLARIS_20220809_20221231.csv  [##########----------]  52%   20,480 rows   0.8s
     [3/4] id_mapping.csv                                          waiting
+On a terminal: redrawn in place. Otherwise: one line per file as it finishes.
+Resource line: memory and cores busy across the process tree.
 
-Redrawn in place on a terminal; otherwise each file gets one line when it
-finishes. A resource line shows memory and cores busy across the process tree.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import os
@@ -23,7 +24,7 @@ FILLED = "#"
 EMPTY = "-"
 
 REDRAW_SECONDS = 0.2
-# Sampling every worker's CPU and memory costs far more than redrawing text.
+# Sampling every worker's CPU and memory costs far more than a redraw.
 RESOURCE_SECONDS = 5.0
 
 # A cut trailing field shorter than this is dropped rather than left as a stub.
@@ -31,12 +32,13 @@ SHORTEST_CUT_FIELD = 8
 
 
 def terminal_size():
+    """Return the terminal size, or 100x24 if unknown."""
     return shutil.get_terminal_size((100, 24))
 
 
 def fit_line(line, limit):
-    """Cut a line to `limit` at a field boundary (two spaces) where possible.
-    A cut last field keeps an ellipsis if enough shows, else is dropped."""
+    """Return line cut to limit, at a field boundary (two spaces) where possible.
+    A cut last field keeps an ellipsis if SHORTEST_CUT_FIELD shows, else is dropped."""
     if len(line) <= limit:
         return line
     cut = line[:limit]
@@ -52,7 +54,7 @@ def fit_line(line, limit):
 
 
 def render_bar(fraction, width=BAR_WIDTH):
-    """`fraction` 0.0 to 1.0, or None if unknown."""
+    """Return a bar for fraction 0.0 to 1.0; question marks if None."""
     if fraction is None:
         return "?" * width
     fraction = max(0.0, min(1.0, fraction))
@@ -71,6 +73,7 @@ STAGING_KEY = ("copying   being copied to local disk, not yet read",)
 
 
 def print_key(say=print, staging=False):
+    """Print the key to the display columns."""
     say("  key")
     for line in DISPLAY_KEY + (STAGING_KEY if staging else ()):
         say(f"    {line}")
@@ -82,7 +85,8 @@ TOTAL_CORES = psutil.cpu_count() or 1
 
 
 def process_tree(root_pid=None):
-    # Recursive: workers are the forkserver's children, our grandchildren.
+    """Return the root process and all its descendants; empty on error."""
+    # Recursive: workers are children of the forkserver, not of this process.
     try:
         root = psutil.Process(root_pid or os.getpid())
         return [root] + root.children(recursive=True)
@@ -91,10 +95,10 @@ def process_tree(root_pid=None):
 
 
 class ResourceMonitor:
-    """Memory held and cores busy across the process tree. Cores busy, not CPU
-    time, shows whether workers are reading or waiting; a rate needs two samples."""
+    """Memory held and cores busy across the process tree."""
 
     def __init__(self, root_pid=None):
+        """Start with no samples taken."""
         self.root_pid = root_pid
         # Per pid, so an exiting worker cannot make the next rate negative.
         self._cpu_by_pid = {}
@@ -102,6 +106,7 @@ class ResourceMonitor:
         self._cpu_total = 0
 
     def sample(self):
+        """Return process count, memory bytes and cores busy since the last sample."""
         processes = process_tree(self.root_pid)
         memory = 0
 
@@ -111,7 +116,7 @@ class ResourceMonitor:
                 times = process.cpu_times()
                 self._cpu_by_pid[process.pid] = times.user + times.system
             except psutil.Error:
-                continue        # exited while we looked
+                continue        # exited while being read
 
         now = time.monotonic()
         cpu_total = sum(self._cpu_by_pid.values())
@@ -132,6 +137,7 @@ class ResourceMonitor:
         }
 
     def line(self, workers=None):
+        """Return the resource line, from a new sample."""
         # Workers passed in: the tree also holds the forkserver and manager.
         reading = self.sample()
 
@@ -149,8 +155,10 @@ class ResourceMonitor:
 # --- the display ---
 
 class FileProgress:
+    """One file's state, rows read and timing."""
 
     def __init__(self, name, estimated_rows=None):
+        """Start waiting, with no rows read."""
         self.name = name
         self.estimated_rows = estimated_rows
         self.rows_read = 0
@@ -163,8 +171,8 @@ class FileProgress:
 
     @property
     def elapsed(self):
-        # Our own clock: worker messages come per batch, and would freeze
-        # the time on a slow file.
+        """Return seconds spent: the worker's total once finished, else since start."""
+        # Local clock while reading: worker messages come per batch and would freeze it.
         if self.state in ("done", "failed"):
             return self.seconds
         if self.started_at is None:
@@ -173,6 +181,7 @@ class FileProgress:
 
     @property
     def fraction(self):
+        """Return the share of estimated rows read, or None if no estimate."""
         if self.state == "done":
             return 1.0
         if not self.estimated_rows:
@@ -180,6 +189,7 @@ class FileProgress:
         return min(self.rows_read / self.estimated_rows, 1.0)
 
     def line(self, index, total, name_width):
+        """Return this file's display line."""
         label = f"[{index}/{total}] {truncate_start(self.name, name_width):<{name_width}}"
 
         if self.state in ("waiting", "copying"):
@@ -199,9 +209,11 @@ class FileProgress:
 
 
 class ProgressDisplay:
+    """The display for all files, drawn to a stream."""
 
     def __init__(self, names, estimated_rows=None, stream=None,
                  show_resources=True, workers=None):
+        """Set up one FileProgress per name and size names to the terminal."""
         self.stream = stream or sys.stderr
         self.show_resources = show_resources
         self.workers = workers
@@ -221,8 +233,8 @@ class ProgressDisplay:
         self.name_width = self.fit_names(self.columns)
 
     def fit_names(self, columns):
-        """Name width that fits a line in `columns`, measured from a real line:
-        a wrapped line leaves a copy of every frame behind."""
+        """Return the name width that keeps a line within columns."""
+        # Measured from a real line: a wrapped line leaves a copy of every frame behind.
         total = len(self.files)
         fixed = 0
         for state in ("reading", "done"):
@@ -232,7 +244,7 @@ class ProgressDisplay:
         return max(12, min(self.longest_name, columns - 1 - fixed))
 
     def update(self, name, **changes):
-        """Record a change. Does not draw."""
+        """Record a change to one file; do not draw."""
         progress = self.by_name.get(name)
         if progress is None:
             return
@@ -244,7 +256,7 @@ class ProgressDisplay:
             setattr(progress, field, value)
 
     def summary_line(self):
-        """Every file counted by state, for when they cannot all be shown."""
+        """Return the count of files in each state, on one line."""
         counts = Counter(progress.state for progress in self.files)
         parts = [f"{counts[state]:,} {state}"
                  for state in ("done", "failed", "copying", "reading", "waiting")
@@ -252,8 +264,8 @@ class ProgressDisplay:
         return f"  {len(self.files):,} files: " + (", ".join(parts) or "starting")
 
     def window_of_file_lines(self, room):
-        """At most `room` lines: active files wherever they sit, then the most
-        recently finished. A window by position lets one slow file pin it."""
+        """Return at most room lines: active files, then the most recently finished."""
+        # Not a window by position: one slow file would pin it.
         if room <= 0:
             return []
         total = len(self.files)
@@ -282,7 +294,7 @@ class ProgressDisplay:
         return drawn
 
     def draw(self, force=False):
-        """Redraw, at most every REDRAW_SECONDS unless forced."""
+        """Draw, at most every REDRAW_SECONDS unless forced."""
         now = time.monotonic()
         if not force and now - self.last_drawn_at < REDRAW_SECONDS:
             return
@@ -294,6 +306,7 @@ class ProgressDisplay:
         self.stream.flush()
 
     def report_finished(self):
+        """Print a line for each newly finished file."""
         total = len(self.files)
         for number, progress in enumerate(self.files, start=1):
             if progress.state in ("done", "failed") and not progress.reported:
@@ -301,6 +314,7 @@ class ProgressDisplay:
                 progress.reported = True
 
     def redraw(self, now):
+        """Overwrite the previous frame with the current one."""
         lines = []
         if self.show_resources:
             if now - self.resources_read_at >= RESOURCE_SECONDS or not self.resource_text:
@@ -308,7 +322,7 @@ class ProgressDisplay:
                 self.resources_read_at = now
             lines += [self.resource_text, ""]
 
-        # Read every frame: the window can be resized mid-run.
+        # Read every frame: the terminal can be resized mid-run.
         size = terminal_size()
         if size.columns != self.columns:
             self.columns = size.columns
@@ -324,8 +338,7 @@ class ProgressDisplay:
             lines.append(self.summary_line())
             lines += self.window_of_file_lines(room - 1)
 
-        # One short of the width, so nothing wraps and the cursor lands back on
-        # the first line. Overwrite in place: clearing first flickers.
+        # One short of the width so nothing wraps. Overwrite in place: clearing flickers.
         lines = [fit_line(line, self.columns - 1) for line in lines]
         frame = [f"\033[{self.lines_drawn}A"] if self.lines_drawn else []
         frame += [f"\r{line}\033[K\n" for line in lines]
@@ -334,4 +347,5 @@ class ProgressDisplay:
         self.lines_drawn = len(lines)
 
     def finish(self):
+        """Draw the final frame."""
         self.draw(force=True)

@@ -1,10 +1,16 @@
-"""Tests for reading flags from an @ file (arguments.read_argument_file_line)."""
+"""parbake/tests/test_argument_files.py - tests for flags read from an @ file (arguments.py)
+
+Run: pytest tests/test_argument_files.py
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
+"""
 
 from arguments import make_parser as make_argument_parser
 from arguments import read_argument_file_line
 
 
 def make_parser():
+    """Return a parser with a directory, --out, --workers and --full."""
     parser = make_argument_parser("test")
     parser.add_argument("directory", nargs="?", default=".")
     parser.add_argument("--out")

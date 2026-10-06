@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Describe what is in one CSV file.
+"""parbake/describe_csv.py - describe what is in one CSV file
 
-    python3 describe_csv.py data.csv [--preview N] [--json out.json]
+Usage: python3 describe_csv.py data.csv [--preview N] [--json out.json]
+All values are read as text: "NA" stays a word.
+A preview and a full scan measure the same things.
 
-Everything is read as text, so "NA" stays a word. A preview and a full scan
-measure the same things, so the two can be compared directly.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import argparse
@@ -30,7 +31,7 @@ from sources import dataset_stem, read_header, rows_per_batch
 
 
 def batches_from(path, separator, column_names, batch_rows, skip_rows, preview_rows):
-    """Batches of rows after the first skip_rows, stopping at preview_rows."""
+    """Yield batches of rows after the first skip_rows, stopping at preview_rows."""
     # skiprows alone would eat the header and promote the next line to it.
     resume = {"header": None, "names": column_names, "skiprows": skip_rows + 1} if skip_rows else {}
     rows_read = skip_rows
@@ -49,13 +50,8 @@ def batches_from(path, separator, column_names, batch_rows, skip_rows, preview_r
 def describe_csv(path, separator=",", preview_rows=None, batch_size=None,
                  values_tracked=DEFAULT_VALUES_TRACKED, values_shown=DEFAULT_VALUES_SHOWN,
                  identifier_check=None, on_progress=None, checkpoints=None, record_as=None):
-    """Read a CSV and measure every column.
-
-    preview_rows=None reads the whole file. batch_size=None is worked out from
-    the file's width, so memory stays flat. checkpoints (a CheckpointStore)
-    saves progress and resumes a killed read. identifier_check runs inside the
-    same read. record_as is the file to name when `path` is a local copy.
-    """
+    """Read a CSV, measure every column, return the summary dict.
+    preview_rows=None reads all rows; record_as names the file when path is a local copy."""
     path = Path(path)
     started_at = time.monotonic()
     column_names = read_header(path, separator)
@@ -113,17 +109,19 @@ def describe_csv(path, separator=",", preview_rows=None, batch_size=None,
             "columns_of_concern": identifier_check.columns_of_concern() if identifier_check else [],
             "checked": identifier_check is not None,
         },
-        # Live objects, for callers wanting more than as_dict() gives.
+        # Live ColumnSummary objects, for callers needing more than as_dict().
         "_summaries": summaries,
     }
 
 
 def show_progress(rows_read, seconds):
+    """Print rows read and rate on one stderr line."""
     rate = rows_read / seconds if seconds else 0
     print(f"\r  read {rows_read:,} rows  ({rate:,.0f} rows/s)", end="", file=sys.stderr)
 
 
 def main():
+    """Parse arguments, describe the file, print the report, write JSON if asked."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("csv_path", type=Path, help="the CSV file to describe")
     parser.add_argument("--preview", nargs="?", type=int, const=DEFAULT_PREVIEW_ROWS,

@@ -1,12 +1,8 @@
-"""Tests for the identifier check in describe_csv.py.
+"""parbake/tests/test_identifiers.py - tests for the identifier check (identifiers.py)
 
-This is the part that looks for un-anonymised data, so it is worth being careful
-with. The two failure modes are opposite and both bad: missing a real username in
-a file about to be shared, and crying wolf so often the warnings get ignored.
+Run: pytest tests/test_identifiers.py
 
-Run with:
-
-    pytest test_identifiers.py -v
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import pandas
@@ -15,7 +11,7 @@ from describe_csv import describe_csv
 from identifiers import IdentifierCheck, watched_words
 
 
-# --- which columns get looked at ------------------------------------------
+# --- which columns are checked ---
 
 def test_flags_columns_whose_name_suggests_an_identifier():
     assert watched_words("username")
@@ -24,7 +20,7 @@ def test_flags_columns_whose_name_suggests_an_identifier():
 
 
 def test_column_name_matching_ignores_case_and_looks_inside_the_name():
-    """USERNAME_GENID is anonymised, but a person should still glance at it."""
+    """USERNAME_GENID is anonymised but still worth a human look."""
     assert watched_words("USERNAME_GENID")
 
 
@@ -39,10 +35,10 @@ def test_columns_with_unremarkable_names_are_left_alone():
     assert check.columns_of_concern() == []
 
 
-# --- the shape signal -----------------------------------------------------
+# --- all-digit share ---
 
 def test_a_column_of_real_usernames_is_flagged():
-    """An ALCF username always contains letters."""
+    """ALCF usernames always contain letters."""
     check = IdentifierCheck()
     check.check_batch("username", pandas.Series(["chulwoo", "azamatm"]))
 
@@ -64,7 +60,7 @@ def test_an_all_digit_column_reads_as_anonymised():
 
 
 def test_one_real_username_among_the_ids_is_enough_to_flag_it():
-    """The failure that matters: an anonymiser that missed a row."""
+    """Case: the anonymiser missed one row."""
     check = IdentifierCheck()
     check.check_batch("username_id", pandas.Series(["1", "2", "3", "chulwoo"]))
 
@@ -80,7 +76,6 @@ def test_blank_values_are_ignored():
 
 
 def test_shares_are_counted_across_batches():
-    """Half digits in one batch, all letters in the next."""
     check = IdentifierCheck()
     check.check_batch("username", pandas.Series(["1", "2"]))
     check.check_batch("username", pandas.Series(["chulwoo", "azamatm"]))
@@ -88,10 +83,10 @@ def test_shares_are_counted_across_batches():
     assert check.columns_of_concern()[0]["all_digit_share"] == 0.5
 
 
-# --- paths ----------------------------------------------------------------
+# --- paths ---
 
 def test_a_path_column_is_picked_up_even_with_a_dull_name():
-    """"script" is not on the watch list, but the values give it away."""
+    """"script" is not a watched word; the values are paths."""
     check = IdentifierCheck()
     check.check_batch("script", pandas.Series(["/home/chulwoo/run.py"]))
 
@@ -102,8 +97,7 @@ def test_a_path_column_is_picked_up_even_with_a_dull_name():
 
 
 def test_paths_are_not_judged_by_their_digits():
-    """A path always contains letters, so the all-digits test says nothing
-    useful about one. It is reported as a path instead."""
+    """A path always contains letters, so the all-digit share says nothing."""
     check = IdentifierCheck()
     check.check_batch("script", pandas.Series(["/home/chulwoo/run.py"]))
     assert "path" in check.columns_of_concern()[0]["verdict"]
@@ -115,7 +109,7 @@ def test_values_that_merely_mention_a_path_are_not_path_columns():
     assert check.columns_of_concern() == []
 
 
-# --- working inside a real read -------------------------------------------
+# --- inside describe_csv ---
 
 def test_the_check_runs_during_the_normal_read(tmp_path):
     csv_path = tmp_path / "leaky.csv"
@@ -139,7 +133,6 @@ def test_the_check_is_skipped_when_not_asked_for(tmp_path):
 
 
 def test_checking_does_not_change_the_measurements(tmp_path):
-    """The check must observe, not interfere."""
     csv_path = tmp_path / "leaky.csv"
     csv_path.write_text("username,queue\nchulwoo,debug\nsomebody,prod\n")
 

@@ -1,14 +1,9 @@
-"""Tests for describe_csv.py.
+"""parbake/tests/test_describe_csv.py - tests for measuring a CSV (describe_csv.py)
 
-Run with:
+Run: pytest tests/test_describe_csv.py
+Most tests read EXAMPLE_CSV; every expected value can be counted by hand.
 
-    pytest                      # from the parbake directory
-    pytest -v                   # one line per test
-    pytest -k numbers           # just the number tests
-
-Most tests use one small CSV whose contents are written out below, so the
-expected answers can be checked by eye against the file rather than taken on
-trust.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 from pathlib import Path
@@ -19,7 +14,7 @@ from describe_csv import describe_csv
 from measuring import ColumnSummary
 
 
-# The test file. Five rows, chosen so every answer is countable by hand.
+# Five rows:
 #
 #   name          five different values, lengths 4 to 7
 #   category      red x3, blue x1, one blank
@@ -39,7 +34,7 @@ echo,,-5,,CONST
 
 @pytest.fixture
 def example_csv(tmp_path):
-    """Write the example file and return its path."""
+    """Write EXAMPLE_CSV and return its path."""
     csv_path = tmp_path / "example.csv"
     csv_path.write_text(EXAMPLE_CSV)
     return csv_path
@@ -47,16 +42,16 @@ def example_csv(tmp_path):
 
 @pytest.fixture
 def described(example_csv):
-    """The full-scan result for the example file."""
+    """Return the full-scan result for EXAMPLE_CSV."""
     return describe_csv(example_csv)
 
 
 def column(result, name):
-    """Shorthand for getting one column's summary out of a result."""
+    """Return the ColumnSummary for one column of a result."""
     return result["_summaries"][name]
 
 
-# --- the file as a whole --------------------------------------------------
+# --- whole file ---
 
 def test_reads_every_row(described):
     assert described["file"]["rows_read"] == 5
@@ -72,7 +67,7 @@ def test_reports_column_count(described):
     assert described["file"]["column_count"] == 5
 
 
-# --- blank fields versus the word "NA" ------------------------------------
+# --- blank fields and "NA" ---
 
 def test_blank_fields_are_counted(described):
     assert column(described, "category").empty_count == 1
@@ -81,18 +76,18 @@ def test_blank_fields_are_counted(described):
 
 def test_na_like_text_is_counted_separately_from_blanks(described):
     amount = column(described, "amount")
-    assert amount.empty_count == 0          # no blank fields
-    assert amount.null_like_text_count == 1  # but one field says "NA"
+    assert amount.empty_count == 0
+    assert amount.null_like_text_count == 1
 
 
 def test_the_word_na_survives_as_a_value(described):
-    """The whole point of reading literally: "NA" must not become a blank."""
+    """Values are read literally; "NA" must not become a blank."""
     values = dict(column(described, "amount").value_counts)
     assert "NA" in values
     assert values["NA"] == 1
 
 
-# --- counting values ------------------------------------------------------
+# --- value counts ---
 
 def test_counts_how_often_each_value_appears(described):
     assert dict(column(described, "category").value_counts) == {"red": 3, "blue": 1}
@@ -115,14 +110,13 @@ def test_distinct_count(described):
 
 
 def test_blank_rows_are_not_counted_as_a_value(described):
-    """A blank is recorded as blank, not as a value called "" ."""
     assert "" not in column(described, "category").value_counts
 
 
-# --- the tracking ceiling -------------------------------------------------
+# --- values_tracked ceiling ---
 
 def test_stops_tracking_new_values_at_the_ceiling(example_csv):
-    """With room for two values, a five-value column must say so."""
+    """Case: values_tracked=2 on a five-value column."""
     result = describe_csv(example_csv, values_tracked=2)
     name = column(result, "name")
 
@@ -131,7 +125,6 @@ def test_stops_tracking_new_values_at_the_ceiling(example_csv):
 
 
 def test_known_values_keep_counting_after_the_ceiling(tmp_path):
-    """Hitting the ceiling must not stop counting the values already tracked."""
     csv_path = tmp_path / "repeats.csv"
     csv_path.write_text("v\n" + "\n".join(["same"] * 10 + ["a", "b", "c"]) + "\n")
 
@@ -146,7 +139,7 @@ def test_a_column_under_the_ceiling_is_not_flagged(described):
     assert column(described, "category").stopped_tracking_new_values is False
 
 
-# --- numbers --------------------------------------------------------------
+# --- numbers ---
 
 def test_measures_the_values_that_are_numbers(described):
     amount = column(described, "amount")
@@ -157,8 +150,7 @@ def test_measures_the_values_that_are_numbers(described):
 
 
 def test_a_column_with_one_bad_value_keeps_its_numbers(described):
-    """We report the range AND the count of things that were not numbers,
-    rather than throwing the range away."""
+    """The range and the non-number count are both reported."""
     amount = column(described, "amount")
     assert amount.is_all_numbers is False
     assert amount.smallest_number is not None
@@ -176,7 +168,6 @@ def test_text_columns_have_no_numbers(described):
 
 @pytest.mark.parametrize("word", ["nan", "inf", "-inf", "Infinity", "NaN"])
 def test_words_that_look_like_numbers_are_not_counted_as_numbers(tmp_path, word):
-    """"inf" in a text file is a word, not a measurement."""
     csv_path = tmp_path / "words.csv"
     csv_path.write_text(f"v\n{word}\n")
     value = column(describe_csv(csv_path), "v")
@@ -185,7 +176,7 @@ def test_words_that_look_like_numbers_are_not_counted_as_numbers(tmp_path, word)
     assert value.smallest_number is None
 
 
-# --- value lengths --------------------------------------------------------
+# --- value lengths ---
 
 def test_measures_shortest_and_longest_value(described):
     name = column(described, "name")
@@ -203,7 +194,7 @@ def test_an_all_blank_column_has_no_lengths(tmp_path):
     assert blank.distinct_count == 0
 
 
-# --- preview versus full scan ---------------------------------------------
+# --- preview and full scan ---
 
 def test_preview_stops_after_the_requested_rows(example_csv):
     result = describe_csv(example_csv, preview_rows=2)
@@ -216,7 +207,7 @@ def test_preview_measures_only_what_it_read(example_csv):
 
 
 def test_preview_and_full_scan_are_comparable(example_csv):
-    """Both modes must measure the same things, or comparing them is useless."""
+    """Both modes produce the same keys."""
     preview = describe_csv(example_csv, preview_rows=2)
     full = describe_csv(example_csv)
 
@@ -230,21 +221,18 @@ def test_preview_says_it_is_a_preview(example_csv):
     assert "preview" in result["file"]["scope"]
 
 
-# --- batch size must not change the answers -------------------------------
+# --- batch size ---
 
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 5, 1000])
 def test_batch_size_does_not_change_the_results(example_csv, batch_size):
-    """Batch size is a speed setting. If it changed the measurements, a faster
-    run would be a different answer, which would make all of this useless."""
     baseline = describe_csv(example_csv, batch_size=1000)["columns"]
     result = describe_csv(example_csv, batch_size=batch_size)["columns"]
     assert result == baseline
 
 
-# --- one column on its own ------------------------------------------------
+# --- ColumnSummary alone ---
 
 def test_column_summary_can_be_used_directly():
-    """ColumnSummary is usable without a file, which keeps it easy to extend."""
     import pandas
 
     summary = ColumnSummary("test", position=0)
@@ -256,7 +244,7 @@ def test_column_summary_can_be_used_directly():
     assert summary.most_common(1) == [("a", 2)]
 
 
-# --- suppressing lists that say nothing -----------------------------------
+# --- share_covered_by ---
 
 def test_share_covered_by_measures_how_much_a_list_explains(tmp_path):
     """Ten rows, one value in six of them: the top value covers 60%."""
@@ -269,7 +257,7 @@ def test_share_covered_by_measures_how_much_a_list_explains(tmp_path):
 
 
 def test_a_column_where_every_value_is_different_covers_almost_nothing(tmp_path):
-    """The case the suppression exists for: 100 unique values, top 20 cover 20%."""
+    """Case: 100 unique values, top 20 cover 20%."""
     csv_path = tmp_path / "unique.csv"
     csv_path.write_text("v\n" + "\n".join(f"value{n}" for n in range(100)) + "\n")
     summary = describe_csv(csv_path)["_summaries"]["v"]
@@ -284,7 +272,7 @@ def test_coverage_is_zero_for_an_empty_column(tmp_path):
     assert summary.share_covered_by([]) == 0.0
 
 
-# --- columns carrying no information --------------------------------------
+# --- empty and constant columns ---
 
 def test_an_all_blank_column_is_reported_as_empty(tmp_path):
     csv_path = tmp_path / "blank.csv"
@@ -315,8 +303,7 @@ def test_the_margin_allows_a_few_odd_rows(tmp_path):
 
 
 def test_a_half_empty_column_does_not_count_as_holding_one_value(tmp_path):
-    """Measured against all rows, so half blank and half one value scores 0.5.
-    That column is not holding one value; it is mostly empty."""
+    """Share is over all rows, so half blank and half one value scores 0.5."""
     csv_path = tmp_path / "sparse.csv"
     csv_path.write_text("v,pad\n" + "\n".join([",x"] * 50 + ["same,x"] * 50) + "\n")
     summary = describe_csv(csv_path)["_summaries"]["v"]
@@ -327,7 +314,6 @@ def test_a_half_empty_column_does_not_count_as_holding_one_value(tmp_path):
 
 
 def test_an_empty_column_is_not_also_counted_as_constant(tmp_path):
-    """Every row blank means empty, not "one value covers everything"."""
     csv_path = tmp_path / "blank.csv"
     csv_path.write_text("blank,pad\n,x\n,y\n")
     summary = describe_csv(csv_path)["_summaries"]["blank"]
@@ -351,7 +337,7 @@ def test_a_mostly_empty_column_is_neither_empty_nor_constant(described):
     assert summary.single_value_share == 0.2
 
 
-# --- compressed files -----------------------------------------------------
+# --- compressed files ---
 
 import bz2 as _bz2      # noqa: E402
 import gzip as _gzip    # noqa: E402
@@ -363,7 +349,7 @@ from sources import dataset_stem, estimate_row_count, matched_csv_suffix, suffix
 
 @pytest.fixture
 def compressed_copies(tmp_path):
-    """The same CSV, stored four ways."""
+    """Return EXAMPLE_CSV stored plain, gz, bz2 and xz, keyed by kind."""
     body = EXAMPLE_CSV.encode()
     paths = {"plain": tmp_path / "example.csv"}
     paths["plain"].write_bytes(body)
@@ -383,11 +369,10 @@ def compressed_copies(tmp_path):
     ("jobs.csv.xz", ".csv.xz"),
     ("jobs.CSV.GZ", ".csv.gz"),
     ("notes.txt", ""),
-    ("archive.csv.zip", ""),      # a zip can hold several files; not our call
+    ("archive.csv.zip", ""),      # a zip can hold several files
 ])
 def test_which_files_count_as_csv(name, expected):
-    """Path.suffix says ".gz" for a compressed CSV, which is how every one of
-    them was silently skipped."""
+    """Path.suffix alone gives ".gz" for a compressed CSV."""
     assert matched_csv_suffix(Path(name)) == expected
 
 
@@ -398,7 +383,7 @@ def test_which_files_count_as_csv(name, expected):
     ("notes.txt", "notes"),
 ])
 def test_the_stem_drops_both_extensions(name, expected):
-    """Otherwise a report for jobs.csv.gz is called jobs.csv.txt."""
+    """Otherwise the report for jobs.csv.gz is named jobs.csv.txt."""
     assert dataset_stem(Path(name)) == expected
 
 
@@ -417,22 +402,19 @@ def test_a_compressed_file_reads(compressed_copies, kind):
 
 @pytest.mark.parametrize("kind", ["gz", "bz2", "xz"])
 def test_compression_changes_nothing_that_is_measured(compressed_copies, kind):
-    """The same data stored two ways must describe identically, or the format
-    a file happens to arrive in would change the answers."""
     plain = describe_csv(compressed_copies["plain"])["columns"]
     assert describe_csv(compressed_copies[kind])["columns"] == plain
 
 
 def test_the_recorded_size_is_the_size_on_disk(compressed_copies):
-    """Compressed bytes, which is what the file actually occupies."""
+    """Compressed bytes, not decompressed."""
     described = describe_csv(compressed_copies["gz"])["file"]
     assert described["size_in_bytes"] == compressed_copies["gz"].stat().st_size
 
 
 @pytest.mark.parametrize("kind", ["gz", "bz2", "xz"])
 def test_row_estimates_do_not_count_compressed_bytes(tmp_path, kind):
-    """Counting newlines in compressed bytes measures nothing. On a real file
-    that gave 269 against an actual 1,999."""
+    """Measured case: newlines in compressed bytes gave 269 for 1,999 rows."""
     body = ("v\n" + "\n".join(f"value{n}" for n in range(20_000)) + "\n").encode()
     compress = {"gz": _gzip.compress, "bz2": _bz2.compress, "xz": _lzma.compress}[kind]
     path = tmp_path / f"big.csv.{kind}"
@@ -440,11 +422,10 @@ def test_row_estimates_do_not_count_compressed_bytes(tmp_path, kind):
 
     estimate = estimate_row_count(path)
     assert estimate is not None
-    assert abs(estimate - 20_000) / 20_000 < 0.10      # within 10% is fine for a bar
+    assert abs(estimate - 20_000) / 20_000 < 0.10      # close enough for a progress bar
 
 
 def test_a_truncated_compressed_file_costs_a_bar_not_a_run(tmp_path):
-    """A broken file should not take the whole run down for want of a percentage."""
     path = tmp_path / "broken.csv.gz"
     path.write_bytes(_gzip.compress(b"v\n1\n2\n")[:12])
     assert estimate_row_count(path) is None

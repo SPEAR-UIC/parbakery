@@ -1,5 +1,9 @@
-"""Which files are read, how they are compressed, and roughly how many rows
-they hold. Estimates only feed a progress bar; compression must be exact."""
+"""parbake/sources.py - which files are read, their compression, and row estimates
+
+Row estimates only feed a progress bar; compression detection must be exact.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
+"""
 
 import bz2
 import lzma
@@ -32,18 +36,19 @@ COMPRESSED_CHUNK = 1 << 15
 
 
 def suffix_of(path, suffixes):
+    """Return the first of suffixes the path name ends with, or ""."""
     # Not Path.suffix: for "jobs.csv.gz" that is ".gz".
     name = str(path).lower()
     return next((suffix for suffix in suffixes if name.endswith(suffix)), "")
 
 
 def matched_csv_suffix(path):
-    """The CSV suffix this path ends with, or ""."""
+    """Return the CSV suffix this path ends with, or ""."""
     return suffix_of(path, CSV_SUFFIXES)
 
 
 def find_files(directory):
-    """(CSV files, other files) directly inside `directory`, sorted by name."""
+    """Return (CSV files, other files) directly inside directory, sorted by name."""
     csv_files, other_files = [], []
     for entry in sorted(directory.iterdir()):
         if entry.is_file():
@@ -52,18 +57,15 @@ def find_files(directory):
 
 
 def dataset_stem(path):
-    """jobs.csv.gz -> jobs."""
+    """Return the name without its CSV suffix: jobs.csv.gz -> jobs."""
     path = Path(path)
     suffix = matched_csv_suffix(path)
     return path.name[: -len(suffix)] if suffix else path.stem
 
 
 def estimate_compressed_rows(path, suffix):
-    """Rows in a compressed file, from the ratio it actually achieves.
-
-    Fed in measured chunks: gzip.open buffers far ahead, so on a small file
-    the ratio comes out near 1.
-    """
+    """Return estimated rows in a compressed file, from its measured ratio."""
+    # Measured chunks, not gzip.open: it buffers ahead, so a small file reads as ratio 1.
     decompressor = DECOMPRESSORS[suffix]()
     produced, fed = bytearray(), 0
     try:
@@ -85,12 +87,8 @@ def estimate_compressed_rows(path, suffix):
 
 
 def estimate_row_count(path):
-    """Roughly how many rows, or None if the file is too small or odd to say.
-
-    Small files are counted. Larger ones are sampled at evenly spaced points:
-    sampling only the start made the Polaris estimate 24% low, since its early
-    rows run long.
-    """
+    """Return estimated rows, or None if the file is too small or odd to say.
+    Count small files; sample larger ones at evenly spaced points."""
     path = Path(path)
     file_size = path.stat().st_size
     if file_size == 0:
@@ -104,6 +102,7 @@ def estimate_row_count(path):
             newlines = sum(block.count(b"\n") for block in iter(lambda: handle.read(1 << 20), b""))
         return max(0, newlines - 1)
 
+    # Not just the start: early rows can run long (Polaris came out 24% low).
     total_bytes = total_newlines = 0
     with open(path, "rb") as handle:
         for point in range(SAMPLE_POINTS):
@@ -123,13 +122,13 @@ def estimate_row_count(path):
 
 
 def read_header(path, separator):
-    """Column names exactly as written, in file order."""
+    """Return column names exactly as written, in file order."""
     return list(pandas.read_csv(path, sep=separator, nrows=0, **LITERAL_READ_SETTINGS).columns)
 
 
 def rows_per_batch(column_count):
-    """Rows per batch that keep cells, and so memory, about constant: a fixed
-    row count lets one wide file kill a worker that was fine on the last."""
+    """Return rows per batch that keep cells, and so memory, about constant."""
+    # A fixed row count lets one wide file kill a worker that was fine on the last.
     if column_count < 1:
         return MINIMUM_BATCH_ROWS
     return max(MINIMUM_BATCH_ROWS, min(MAXIMUM_BATCH_ROWS, CELL_BUDGET_PER_BATCH // column_count))

@@ -1,8 +1,8 @@
-"""Tests for --skip-existing: leaving alone files a previous run documented.
+"""parbake/tests/test_already_done.py - tests for --skip-existing (previous_run.py)
 
-The risk in skipping work is quietly claiming things about files nobody looked
-at. These tests check that a skipped file's index entry says what the previous
-run actually found, and says "not known" whenever it cannot.
+Run: pytest tests/test_already_done.py
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import json
@@ -20,6 +20,7 @@ from settings import (
 
 
 def make_settings(preview_rows=None, skip_croissant=False):
+    """Return run settings with defaults for every key."""
     return {
         "separator": ",",
         "preview_rows": preview_rows,
@@ -34,7 +35,7 @@ def make_settings(preview_rows=None, skip_croissant=False):
 
 @pytest.fixture
 def three_files(tmp_path):
-    """Three CSVs, one with a column that gets flagged and one all-empty column."""
+    """Return a directory of three CSVs with a path column and an empty column."""
     source = tmp_path / "data"
     source.mkdir()
     for number in range(3):
@@ -46,7 +47,7 @@ def three_files(tmp_path):
     return source
 
 
-# --- deciding what counts as done -----------------------------------------
+# --- what counts as done ---
 
 def test_nothing_is_done_in_an_empty_output_directory(three_files, tmp_path):
     for csv_file in sorted(three_files.glob("*.csv")):
@@ -61,7 +62,7 @@ def test_a_file_is_done_once_all_its_output_is_there(three_files, tmp_path):
 
 
 def test_a_half_written_file_is_not_done(three_files, tmp_path):
-    """A run killed mid-file can leave a report with no Croissant beside it."""
+    """Case: a run killed mid-file leaves a report with no Croissant."""
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(), workers=1)
 
@@ -71,7 +72,6 @@ def test_a_half_written_file_is_not_done(three_files, tmp_path):
 
 
 def test_croissants_are_not_required_if_they_were_never_asked_for(three_files, tmp_path):
-    """A --no-croissant run is complete without them."""
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(skip_croissant=True), workers=1)
 
@@ -80,10 +80,10 @@ def test_croissants_are_not_required_if_they_were_never_asked_for(three_files, t
     assert already_documented(output, csv_file, want_croissant=False)
 
 
-# --- rebuilding the index entry -------------------------------------------
+# --- index entries for skipped files ---
 
 def test_a_skipped_file_keeps_the_findings_of_the_run_that_read_it(three_files, tmp_path):
-    """The index is rewritten every run, so a skip must not empty it out."""
+    """The index is rewritten every run, so a skip must not empty it."""
     output = tmp_path / "out"
     fresh, _ = document_directory(three_files, output, make_settings(), workers=1)
 
@@ -99,7 +99,7 @@ def test_a_skipped_file_keeps_the_findings_of_the_run_that_read_it(three_files, 
 
 
 def test_the_fixture_really_does_flag_something(three_files, tmp_path):
-    """Otherwise the test above would pass by comparing empty lists."""
+    """Otherwise the test above passes by comparing empty lists."""
     output = tmp_path / "out"
     fresh, _ = document_directory(three_files, output, make_settings(), workers=1)
     assert fresh[0]["columns_to_check"], "fixture stopped flagging anything"
@@ -124,7 +124,7 @@ def test_files_stay_in_directory_order_when_some_are_skipped(three_files, tmp_pa
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(), workers=1)
 
-    # One file is made incomplete, so it is read again while the others are not.
+    # Only the middle file is read again.
     middle = sorted(three_files.glob("*.csv"))[1]
     expected_outputs(output, middle)["croissant"].unlink()
 
@@ -134,21 +134,17 @@ def test_files_stay_in_directory_order_when_some_are_skipped(three_files, tmp_pa
         "file_0.csv", "file_1.csv", "file_2.csv"]
 
 
-# --- not claiming what it does not know -----------------------------------
+# --- unknown results ---
 
 def test_an_older_croissant_reports_its_check_as_unknown(three_files, tmp_path):
-    """A Croissant from before the flags were recorded must not read as "clear".
-
-    Reporting an empty list would put "nothing to check" in the index for a
-    file nobody has checked. This tool flags and never certifies.
-    """
+    """Case: a Croissant from before columns_of_concern was recorded."""
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(), workers=1)
 
     csv_file = sorted(three_files.glob("*.csv"))[0]
     croissant = expected_outputs(output, csv_file)["croissant"]
     document = json.loads(croissant.read_text(encoding="utf-8"))
-    del document["_parbake"]["columns_of_concern"]          # as an older run left it
+    del document["_parbake"]["columns_of_concern"]
     croissant.write_text(json.dumps(document), encoding="utf-8")
 
     reused = outcome_from_previous_run(output, csv_file)
@@ -175,7 +171,6 @@ def test_an_unreadable_croissant_does_not_stop_the_run(three_files, tmp_path):
 
 
 def test_the_flag_is_off_by_default(three_files, tmp_path):
-    """Normally every file is read again and its output overwritten."""
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(), workers=1)
     results, _ = document_directory(three_files, output, make_settings(), workers=1)
@@ -183,12 +178,12 @@ def test_the_flag_is_off_by_default(three_files, tmp_path):
 
 
 def test_a_skipped_file_is_never_opened(three_files, tmp_path, monkeypatch):
-    """The whole point is that a skipped file costs no reads at all."""
     output = tmp_path / "out"
     document_directory(three_files, output, make_settings(), workers=1)
 
     import describe_csv
     def refuse(*_args, **_kwargs):
+        """Fail the test if called."""
         raise AssertionError("a skipped file was read")
     monkeypatch.setattr(describe_csv, "describe_csv", refuse)
     monkeypatch.setattr("parbakery.describe_csv", refuse)

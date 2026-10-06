@@ -1,16 +1,15 @@
-"""One worker process per file, with progress drawn by the parent.
+"""parbake/workers.py - one worker process per file, progress drawn by the parent
 
-Workers never print. They put messages on a queue and the parent folds them
-into the display:
+Workers put messages on a queue; the parent applies them to the display.
+Message: (kind, name, payload, seconds)
+    copying    payload 0
+    estimate   payload: expected rows
+    start      payload 0
+    progress   payload: rows read
+    finished   payload: dict of ProgressDisplay.update() fields
+Standard library only: workers importing this do not load pandas.
 
-    ("copying",  name, 0,        0.0)      copying to local disk
-    ("estimate", name, rows,     0.0)      expected row count, for the bar
-    ("start",    name, 0,        0.0)
-    ("progress", name, rows,     seconds)
-    ("finished", name, fields,   0.0)      fields: keyword arguments for
-                                           ProgressDisplay.update()
-
-Standard library only, so a worker that imports this does not pull in pandas.
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import multiprocessing
@@ -23,14 +22,15 @@ from settings import DEFAULT_WORKER_LIMIT, POLL_SECONDS
 
 
 def worker_count(requested, file_count):
-    """Never more workers than files: an idle worker still costs a Python."""
+    """Return the worker count: requested or default, capped at file_count."""
     if requested is None:
         requested = min(DEFAULT_WORKER_LIMIT, os.cpu_count() or 1)
     return max(1, min(requested, file_count))
 
 
 def pool_context():
-    # forkserver, not fork: forking a process that has threads can deadlock.
+    """Return the forkserver context, or spawn where unavailable."""
+    # Not fork: forking a process with threads can deadlock.
     try:
         return multiprocessing.get_context("forkserver")
     except ValueError:
@@ -38,15 +38,17 @@ def pool_context():
 
 
 def describe_error(problem):
+    """Return "Type: message" for an exception."""
     return f"{type(problem).__name__}: {problem}"
 
 
 def send(messages, name, kind, payload=0, seconds=0.0):
+    """Put one progress message on the queue."""
     messages.put((kind, name, payload, seconds))
 
 
 def apply(display, message):
-    """Fold one worker message into the display."""
+    """Apply one message to the display."""
     kind, name, payload, seconds = message
     if kind == "copying":
         display.update(name, state="copying")
@@ -61,6 +63,7 @@ def apply(display, message):
 
 
 def drain(messages, display):
+    """Apply every queued message, without blocking."""
     while True:
         try:
             apply(display, messages.get_nowait())
@@ -69,11 +72,8 @@ def drain(messages, display):
 
 
 def run_pool(work, jobs, workers, display, on_done=None):
-    """Run work(job, messages) for each job, `workers` at a time.
-
-    on_done(job, future) runs in the parent as each job finishes, after that
-    job's messages have been drawn. Returns the futures in job order.
-    """
+    """Run work(job, messages) for each job; return the futures in job order.
+    on_done(job, future) runs in the parent after each job's messages are drawn."""
     context = pool_context()
     with context.Manager() as manager:
         messages = manager.Queue()
@@ -82,8 +82,7 @@ def run_pool(work, jobs, workers, display, on_done=None):
             pending = dict(zip(futures, jobs))
             while pending:
                 finished = [future for future in pending if future.done()]
-                # Drained after looking: a finished job's last messages are
-                # already queued, and read later would mark it running again.
+                # Drain after collecting: a late message would reopen a finished job.
                 drain(messages, display)
                 for future in finished:
                     job = pending.pop(future)

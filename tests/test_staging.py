@@ -1,10 +1,8 @@
-"""Tests for the staging code in parbakery.py -- copying a file to local disk
-before reading it.
+"""parbake/tests/test_staging.py - tests for local copies (staging.py)
 
-The point of staging is to read files somewhere fast, while everything written
-down still names the file the user actually asked about. These tests cover both
-halves: that copies are made and cleaned up within the promised bound, and that
-no temporary path ever reaches the output.
+Run: pytest tests/test_staging.py
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import pytest
@@ -15,6 +13,7 @@ from staging import StagingArea, staged_copy
 
 
 def make_settings(preview_rows=DEFAULT_PREVIEW_ROWS):
+    """Return run settings with defaults for every key."""
     return {
         "separator": ",",
         "preview_rows": preview_rows,
@@ -29,7 +28,7 @@ def make_settings(preview_rows=DEFAULT_PREVIEW_ROWS):
 
 @pytest.fixture
 def six_files(tmp_path):
-    """Six small CSVs, more than the workers used below."""
+    """Return a directory of six small CSVs, more than the workers used."""
     source = tmp_path / "data"
     source.mkdir()
     for number in range(6):
@@ -40,7 +39,7 @@ def six_files(tmp_path):
     return source
 
 
-# --- the staging area -----------------------------------------------------
+# --- StagingArea ---
 
 def test_the_directory_is_made_and_then_removed(tmp_path):
     with StagingArea(tmp_path / "scratch") as staging:
@@ -65,7 +64,7 @@ def test_the_parent_directory_is_made_if_it_is_not_there(tmp_path):
     assert scratch.is_dir()
 
 
-# --- one copy at a time ---------------------------------------------------
+# --- staged_copy ---
 
 def test_a_file_is_copied_in_and_removed_again(six_files, tmp_path):
     original = sorted(six_files.glob("*.csv"))[0]
@@ -77,8 +76,7 @@ def test_a_file_is_copied_in_and_removed_again(six_files, tmp_path):
             assert local.read_bytes() == original.read_bytes()
             assert len(list(staging.root.rglob("*.csv"))) == 1
 
-        # The copy goes the moment its block ends, so this worker holds nothing
-        # while it fetches the next file.
+        # Removed at block end, so a worker holds no copy while fetching the next.
         assert not local.exists()
         assert list(staging.root.rglob("*.csv")) == []
 
@@ -93,7 +91,7 @@ def test_a_copy_is_cleaned_up_even_if_reading_it_fails(six_files, tmp_path):
 
 
 def test_the_name_is_kept_exactly(six_files, tmp_path):
-    """Reports and checkpoints are named after the file, so the name must survive."""
+    """Reports and checkpoints are named after the file."""
     original = sorted(six_files.glob("*.csv"))[0]
     with StagingArea(tmp_path / "scratch") as staging:
         with staged_copy(staging.root, original) as (local, _problem):
@@ -101,7 +99,6 @@ def test_the_name_is_kept_exactly(six_files, tmp_path):
 
 
 def test_two_files_with_the_same_name_do_not_collide(tmp_path):
-    """Each copy gets a directory of its own, so a shared name is safe."""
     first = tmp_path / "one"
     second = tmp_path / "two"
     first.mkdir()
@@ -118,16 +115,15 @@ def test_two_files_with_the_same_name_do_not_collide(tmp_path):
 
 
 def test_a_file_that_cannot_be_copied_is_read_where_it_is(tmp_path):
-    """Losing a copy should cost time, not results."""
     missing = tmp_path / "not_here.csv"
     with StagingArea(tmp_path / "scratch") as staging:
         with staged_copy(staging.root, missing) as (local, problem):
-            assert local == missing            # fell back to the original
+            assert local == missing
             assert isinstance(problem, Exception)
 
 
 def test_size_and_modification_time_are_kept(tmp_path):
-    """The checkpoint fingerprint is size and mtime, so a copy must keep both."""
+    """The checkpoint fingerprint is size and mtime."""
     source = tmp_path / "data"
     source.mkdir()
     original = source / "a.csv"
@@ -140,11 +136,7 @@ def test_size_and_modification_time_are_kept(tmp_path):
 
 
 def test_no_more_copies_exist_than_workers_hold(tmp_path):
-    """The cap is structural: a worker deletes its copy before taking the next.
-
-    Two workers each take a turn; at no point is there more than one copy per
-    worker, because the copy cannot outlive its block.
-    """
+    """A copy cannot outlive its block, so the cap is one copy per worker."""
     source = tmp_path / "data"
     source.mkdir()
     files = []
@@ -154,16 +146,15 @@ def test_no_more_copies_exist_than_workers_hold(tmp_path):
         files.append(path)
 
     with StagingArea(tmp_path / "scratch") as staging:
-        # Two "workers" holding a copy each, the most two workers ever can.
+        # Two workers holding one copy each: the most two workers can hold.
         with staged_copy(staging.root, files[0]), staged_copy(staging.root, files[1]):
             assert len(list(staging.root.rglob("*.csv"))) == 2
         assert list(staging.root.rglob("*.csv")) == []
 
 
-# --- end to end -----------------------------------------------------------
+# --- end to end ---
 
 def test_staging_gives_the_same_answers_as_reading_in_place(six_files, tmp_path):
-    """Copying a file before reading it must not change what is measured."""
     plain, _ = document_directory(
         six_files, tmp_path / "plain", make_settings(), workers=2)
     staged, _ = document_directory(
@@ -181,7 +172,7 @@ def test_staging_gives_the_same_answers_as_reading_in_place(six_files, tmp_path)
 
 
 def test_staging_works_with_a_single_worker(six_files, tmp_path):
-    """--workers 1 takes a different code path, and must stage too."""
+    """--workers 1 takes a separate code path."""
     plain, _ = document_directory(
         six_files, tmp_path / "plain", make_settings(), workers=1)
     staged, _ = document_directory(
@@ -195,7 +186,7 @@ def test_staging_works_with_a_single_worker(six_files, tmp_path):
 
 
 def test_the_output_names_the_original_file_not_the_copy(six_files, tmp_path):
-    """The copy is deleted, so naming it in a report would be naming nothing."""
+    """The copy is deleted, so its path would name nothing."""
     output = tmp_path / "out"
     results, _ = document_directory(
         six_files, output, make_settings(), workers=2,
@@ -212,7 +203,7 @@ def test_the_output_names_the_original_file_not_the_copy(six_files, tmp_path):
 
 
 def test_the_index_can_still_be_built_after_the_copies_are_gone(six_files, tmp_path):
-    """The index stats every file at the end, long after the copies are deleted."""
+    """The index stats every file after the copies are deleted."""
     output = tmp_path / "out"
     document_directory(six_files, output, make_settings(), workers=2,
                        stage_locally=True, staging_parent=tmp_path / "scratch")
@@ -229,13 +220,7 @@ def test_nothing_is_left_behind_in_the_staging_parent(six_files, tmp_path):
 
 
 def test_a_worker_takes_its_next_file_without_waiting_for_the_others(tmp_path):
-    """A fast worker moves on while a slow file is still being read.
-
-    This is the difference between copying in batches and copying per worker.
-    With a batch of two, only the slow file's batch-mate could finish before it
-    -- everything else would sit waiting for the batch to complete. Here the
-    free worker keeps taking files, so several finish while the slow one runs.
-    """
+    """Batch copying would let at most one file finish before the slow one."""
     from io import StringIO
 
     from parbakery import Run, run_in_parallel

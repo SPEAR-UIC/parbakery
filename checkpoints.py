@@ -1,11 +1,11 @@
-"""Saving progress so a killed read carries on rather than starts over.
+"""parbake/checkpoints.py - saved progress, so a killed read resumes instead of starting over
 
-The one accumulator is saved and continued, never merged, so a resumed read
-measures exactly what a straight one would. A checkpoint is used only when
-its format, the source's size and mtime, and the measuring settings all
-match. Size and mtime, not a hash: hashing 500 GB costs more than resuming
-saves. Batch size is not fingerprinted; it cannot change a measurement, and
-lowering it is the usual response to being killed.
+One accumulator, continued, never merged: a resumed read measures what a straight one would.
+Used only when format, source size and mtime, and measuring settings all match.
+Size and mtime, not a hash: hashing 500 GB costs more than resuming saves.
+Batch size is not fingerprinted: it cannot change a measurement.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import json
@@ -23,6 +23,7 @@ WRITING_SUFFIX = SUFFIX + ".writing"
 
 
 def fingerprint_source(path):
+    """Return the source's resolved path, size and mtime."""
     stat = Path(path).stat()
     return {
         "path": str(Path(path).resolve()),
@@ -32,7 +33,7 @@ def fingerprint_source(path):
 
 
 def fingerprint_settings(separator, values_tracked, preview_rows):
-    """The settings that change what is measured."""
+    """Return the settings that change what is measured."""
     return {"separator": separator, "values_tracked": values_tracked,
             "preview_rows": preview_rows}
 
@@ -41,19 +42,23 @@ class CheckpointStore:
     """One checkpoint per dataset, in a directory of their own."""
 
     def __init__(self, directory, enabled=True, every_rows=CHECKPOINT_EVERY_ROWS):
+        """Set up the store; disabled when directory is None."""
         self.directory = Path(directory) if directory else None
         self.enabled = bool(enabled and self.directory)
         self.every_rows = every_rows
 
     def path_for(self, dataset_stem, suffix=SUFFIX):
+        """Return the checkpoint path for a dataset."""
         return self.directory / f"{dataset_stem}{suffix}"
 
     def is_due(self, rows_done, rows_at_last_save):
+        """Return whether every_rows have passed since the last save."""
         return self.enabled and rows_done - rows_at_last_save >= self.every_rows
 
     def save(self, dataset_stem, source_path, settings, rows_done, summaries,
              identifier_check=None):
-        """Write atomically: a half-written checkpoint would be trusted."""
+        """Write a checkpoint atomically; return its path, or None if disabled."""
+        # Atomic: a half-written checkpoint would be trusted.
         if not self.enabled:
             return None
         document = {
@@ -73,7 +78,7 @@ class CheckpointStore:
         return final
 
     def load(self, dataset_stem, source_path, settings):
-        """(checkpoint, reason), or (None, why not)."""
+        """Return (checkpoint, reason), or (None, why not)."""
         if not self.enabled:
             return None, "checkpointing is off"
         path = self.path_for(dataset_stem)
@@ -100,7 +105,7 @@ class CheckpointStore:
 
     @staticmethod
     def rebuild(document, column_names, values_tracked):
-        """(rows_done, summaries, identifier_state) from a loaded checkpoint.
+        """Return (rows_done, summaries, identifier_state) from a loaded checkpoint.
         A column missing from it starts fresh."""
         saved = document.get("columns", {})
         summaries = {
@@ -111,17 +116,15 @@ class CheckpointStore:
         return document["rows_done"], summaries, document.get("identifiers")
 
     def discard(self, dataset_stem):
+        """Delete one dataset's checkpoint and any partial write."""
         if not self.enabled:
             return
         self.path_for(dataset_stem).unlink(missing_ok=True)
         self.path_for(dataset_stem, WRITING_SUFFIX).unlink(missing_ok=True)
 
     def clear(self):
-        """Remove every checkpoint, then the directory if nothing else is in it.
-
-        Only our own files go: --checkpoint-dir may point somewhere shared.
-        Returns whether the directory went.
-        """
+        """Remove every checkpoint, then the directory if empty; return whether it went."""
+        # Only checkpoint files: --checkpoint-dir may point somewhere shared.
         if not self.directory or not self.directory.is_dir():
             return False
         for entry in self.directory.iterdir():
@@ -134,6 +137,7 @@ class CheckpointStore:
         return True
 
     def outstanding(self):
+        """Return checkpoint paths left by an earlier run, sorted."""
         if not self.directory or not self.directory.is_dir():
             return []
         return sorted(self.directory.glob(f"*{SUFFIX}"))

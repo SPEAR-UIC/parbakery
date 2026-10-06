@@ -1,8 +1,9 @@
-"""Recognising files a previous run already documented (--skip-existing).
+"""parbake/previous_run.py - files a previous run already documented, for --skip-existing
 
-Decided in the parent, so a skipped file is never opened or copied. Only the
-outputs' existence is checked, not the source: a file edited since keeps its
-old description until it is read again.
+Decided in the parent: a skipped file is never opened or copied.
+Checks only that the outputs exist; a source edited since keeps its old description.
+
+Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5, Qwen 27B Flux
 """
 
 import json
@@ -14,6 +15,7 @@ from sources import dataset_stem
 
 
 def expected_outputs(output_directory, csv_file, want_croissant=True):
+    """Return {"report", "croissant", "markdown": path} for a CSV's outputs."""
     stem = dataset_stem(csv_file)
     outputs = {"report": output_directory / TEXT_SUBDIRECTORY / f"{stem}.txt"}
     if want_croissant:
@@ -23,13 +25,14 @@ def expected_outputs(output_directory, csv_file, want_croissant=True):
 
 
 def already_documented(output_directory, csv_file, want_croissant=True):
-    """Every output present. A killed run can leave a report with no Croissant."""
+    """Return whether every output exists."""
+    # A killed run can leave a report with no Croissant.
     outputs = expected_outputs(output_directory, csv_file, want_croissant)
     return all(path.exists() for path in outputs.values())
 
 
 def split_off_done(csv_files, output_directory, want_croissant):
-    """(still to read, already documented)."""
+    """Return (still to read, already documented)."""
     to_read, done = [], []
     for csv_file in csv_files:
         if already_documented(output_directory, csv_file, want_croissant):
@@ -40,7 +43,7 @@ def split_off_done(csv_files, output_directory, want_croissant):
 
 
 def outcome_from_previous_run(output_directory, csv_file, want_croissant=True):
-    """A skipped file's index entry, read back from its par-baked Croissant."""
+    """Return a skipped file's index entry, read back from its par-baked Croissant."""
     outputs = expected_outputs(output_directory, csv_file, want_croissant)
     outcome = {
         "file": csv_file,
@@ -58,6 +61,7 @@ def outcome_from_previous_run(output_directory, csv_file, want_croissant=True):
 
 
 def read_croissant(path):
+    """Return the parsed Croissant, or None if missing or unreadable."""
     # A truncated or hand-edited Croissant costs a detailed entry, not the run.
     if path is None or not path.exists():
         return None
@@ -68,6 +72,7 @@ def read_croissant(path):
 
 
 def nothing_known():
+    """Return findings for a file whose Croissant gives nothing."""
     # Checks are "unknown", not "none": an empty list would read as clean.
     return {
         "rows_read": 0,
@@ -81,6 +86,7 @@ def nothing_known():
 
 
 def findings_from(document):
+    """Return the index findings recorded in a par-baked Croissant."""
     provenance = document.get("_parbake", {})
     measurements = document.get("_parbake_measurements", {})
     if not isinstance(measurements, dict) or not measurements:
