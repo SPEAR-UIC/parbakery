@@ -42,7 +42,8 @@ def add_workers(parser):
     parser.add_argument(
         "--workers", type=int, default=None, metavar="N",
         help=f"files read at once, one process each (default: up to "
-             f"{DEFAULT_WORKER_LIMIT}, capped by CPU count and file count)")
+             f"{DEFAULT_WORKER_LIMIT}, capped by CPU count; never more than the files; "
+             "more than the CPUs is allowed, with a warning)")
 
 
 def add_staging(parser):

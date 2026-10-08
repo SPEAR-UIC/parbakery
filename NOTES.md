@@ -390,6 +390,9 @@ Measured on 956 MB across 6 files, full scan:
 
 `--workers N`, defaulting to `min(8, cpu_count)` and capped at the file count —
 an idle worker still costs a whole Python and its pandas.
+A requested N above the CPU count is allowed, since Lustre reads are mostly
+waiting, but warns: every worker holds a batch in memory and, with
+`--batch-local-copies`, a whole copy of its file on local disk.
 
 **Results are identical to sequential.** Every per-file report from the 6-worker
 run was byte-identical to the sequential one except the elapsed-time line. There

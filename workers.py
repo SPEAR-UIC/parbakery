@@ -15,6 +15,7 @@ Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
 import multiprocessing
 import os
 import queue
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 
@@ -22,10 +23,18 @@ from settings import DEFAULT_WORKER_LIMIT, POLL_SECONDS
 
 
 def worker_count(requested, file_count):
-    """Return the worker count: requested or default, capped at file_count."""
+    """Return the worker count: requested or default, capped at file_count.
+    Warn on stderr when a requested count is more than the CPUs."""
+    cpus = os.cpu_count() or 1
     if requested is None:
-        requested = min(DEFAULT_WORKER_LIMIT, os.cpu_count() or 1)
-    return max(1, min(requested, file_count))
+        requested = min(DEFAULT_WORKER_LIMIT, cpus)
+    count = max(1, min(requested, file_count))
+    if count > cpus:
+        # Allowed: reading from Lustre is mostly waiting, so more can be faster.
+        print(f"warning: {count} workers on {cpus} CPUs. Each holds a batch of rows in "
+              "memory and, with --batch-local-copies, a whole copy of its file on local "
+              "disk; too many can run the node out of either.", file=sys.stderr)
+    return count
 
 
 def pool_context():

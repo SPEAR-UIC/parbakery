@@ -286,6 +286,15 @@ def test_worker_count_is_at_least_one():
     assert worker_count(-4, file_count=5) == 1
 
 
+def test_more_workers_than_cpus_is_allowed_with_a_warning(monkeypatch, capsys):
+    monkeypatch.setattr("workers.os.cpu_count", lambda: 4)
+    assert worker_count(16, file_count=100) == 16
+    assert "16 workers on 4 CPUs" in capsys.readouterr().err
+    assert worker_count(4, file_count=100) == 4
+    assert worker_count(16, file_count=3) == 3
+    assert capsys.readouterr().err == ""
+
+
 def test_worker_count_defaults_to_something_sensible():
     assert worker_count(None, file_count=100) >= 1
 
