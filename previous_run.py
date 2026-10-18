@@ -82,6 +82,7 @@ def nothing_known():
         "check_results_unknown": True,
         "empty_columns": [],
         "constant_columns": [],
+        "enriched": False,
     }
 
 
@@ -91,6 +92,7 @@ def findings_from(document):
     measurements = document.get("_parbake_measurements", {})
     if not isinstance(measurements, dict) or not measurements:
         return nothing_known()
+    enriched = isinstance(document.get("_enrich"), dict)
 
     # Recomputed from counts: older Croissants lack the flags.
     flags = {}
@@ -112,4 +114,6 @@ def findings_from(document):
         "check_results_unknown": "columns_of_concern" not in provenance,
         "empty_columns": empty,
         "constant_columns": constant,
+        # A skipped file keeps its enrichment: the block is inside the Croissant.
+        "enriched": enriched,
     }

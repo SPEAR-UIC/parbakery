@@ -104,4 +104,15 @@ INDEX_FILENAME = "DIRECTORY_DOCUMENTATION.txt"
 CROISSANT_SUBDIRECTORY = "parbaked_croissants"     # .parbaked.json
 MARKDOWN_SUBDIRECTORY = "parbaked_markdown"        # .parbaked.md
 TEXT_SUBDIRECTORY = "parbaked_txt"                 # .txt reports
+ENRICH_SUBDIRECTORY = "enrich"                     # AIDRIN configs + results, per CSV stem
 OUTPUT_SUBDIRECTORIES = (CROISSANT_SUBDIRECTORY, MARKDOWN_SUBDIRECTORY, TEXT_SUBDIRECTORY)
+
+
+# --- enrich (AIDRIN) ---
+
+# Per batch-group subprocess: AIDRIN's own docs call the heavy governance
+# metrics slow; a hung metric should cost one group's results, not the run.
+ENRICH_TIMEOUT_SECONDS = 600
+# For the --version probe alone. aidrin answers in a second or is not there.
+VERSION_TIMEOUT_SECONDS = 60
+DEFAULT_AIDRIN_COMMAND = "aidrin"

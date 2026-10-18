@@ -17,9 +17,10 @@ from functools import partial
 from pathlib import Path
 from typing import Optional
 
-from arguments import add_separator, add_staging, add_workers, directory, make_parser
+from arguments import add_enrich, add_separator, add_staging, add_workers, directory, make_parser
 from checkpoints import CheckpointStore
 from describe_csv import describe_csv
+from enrich import enrich_documented_files
 from identifiers import IdentifierCheck, names_worth_checking
 from measuring import quiet_columns
 from parbaked_croissant import render_parbaked_markdown, write_parbaked_croissant
@@ -249,7 +250,8 @@ def read_files(csv_files, run, workers, staging_parent, stage_locally):
 
 def document_directory(directory_to_scan, output_directory, settings, workers=1,
                        checkpoint_directory=None, checkpoint_every=CHECKPOINT_EVERY_ROWS,
-                       stage_locally=False, staging_parent=None, skip_existing=False):
+                       stage_locally=False, staging_parent=None, skip_existing=False,
+                       enrich=False, enrich_profile=None, aidrin_command="aidrin"):
     """Document every CSV in a directory, write the index; return (results, other_files)."""
     output_directory.mkdir(parents=True, exist_ok=True)
     csv_files, other_files = find_files(directory_to_scan)
@@ -283,6 +285,13 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
     if checkpoint_directory and not failed:
         CheckpointStore(checkpoint_directory).clear()
 
+    enrich_summary = None
+    if enrich:
+        # After the index: the pass is done; enrichment reads the CSVs, not the reports.
+        print("  enriching with AIDRIN...")
+        enrich_summary = enrich_documented_files(results, output_directory,
+                                                 enrich_profile, aidrin_command)
+
     print()
     read = len(results) - len(failed) - len(skipped)
     if skipped:
@@ -291,6 +300,12 @@ def document_directory(directory_to_scan, output_directory, settings, workers=1,
         print(f"  {read} of {len(results)} CSV file(s) described")
     if failed:
         print(f"  {len(failed)} could not be read; see the index")
+    if enrich_summary:
+        print(f"  {enrich_summary['attached']} file(s) enriched with AIDRIN results"
+              + (f", {enrich_summary['skipped_files']} left alone"
+                 if enrich_summary["skipped_files"] else ""))
+        for problem in enrich_summary["problems"]:
+            print(f"  enrich: {problem}")
     print(f"\nWrote {index_path}")
     print(f"      and {len(results)} report(s) in {output_directory}")
     return results, other_files
@@ -329,6 +344,7 @@ def main():
                         help="leave alone files whose output is already in --out; "
                              "checks only that the output exists")
     add_staging(parser)
+    add_enrich(parser)
     arguments = parser.parse_args()
 
     preview_rows = None if arguments.full else arguments.preview
@@ -355,7 +371,10 @@ def main():
                        checkpoint_every=arguments.checkpoint_every,
                        stage_locally=arguments.batch_local_copies,
                        staging_parent=arguments.local_copy_dir,
-                       skip_existing=arguments.skip_existing)
+                       skip_existing=arguments.skip_existing,
+                       enrich=arguments.enrich,
+                       enrich_profile=arguments.enrich_profile,
+                       aidrin_command=arguments.aidrin)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ python3 parbakery.py /path/to/data --preview 50000    # read more rows
 python3 parbakery.py /path/to/data --full             # read every row
 python3 parbakery.py /path/to/data --out reports/     # choose the output dir
 python3 parbakery.py /path/to/data --skip-existing    # carry on after a kill
+python3 parbakery.py /path/to/data --enrich           # finish with AIDRIN
 ```
 
 All options:
@@ -62,6 +63,9 @@ All options:
 | `--checkpoint-every N` | rows between progress saves (default 1,000,000) |
 | `--checkpoint-dir DIR` | where progress is saved (default `<out>/.parbake_checkpoints`) |
 | `--skip-existing` | leave alone any file whose output is already in `--out` |
+| `--enrich` | after the pass, run AIDRIN readiness metrics over each CSV (see Enrich) |
+| `--enrich-profile FILE` | YAML or JSON naming the column roles AIDRIN needs |
+| `--aidrin CMD` | the aidrin command to run (default `aidrin`) |
 | `--batch-local-copies` | each worker copies its file to local disk before reading (see Shared filesystems) |
 | `--local-copy-dir DIR` | where those copies go (default `$TMPDIR`) |
 
@@ -163,6 +167,49 @@ add dataTypes      0 errors   it validates
 A finished Croissant is named `.croissant.json`; parbake never writes that
 name. Skip these outputs with `--no-croissant`.
 
+## Enrich: AIDRIN readiness measurements
+
+`--enrich` finishes a pass by asking [AIDRIN](https://www.aidrin.eu/) how
+ready the documented CSVs are, across quality, impact on AI models, fairness,
+and governance/privacy, and adds an `_enrich` block to each par-baked
+Croissant, beside `_parbake_measurements`. The block carries a banner (machine
+generated, unreviewed) and a warning: the column roles came from a profile
+nobody reviewed, and wrong quasi-identifiers produce falsely reassuring
+privacy numbers.
+
+```
+python3 parbakery.py /path/to/data --enrich
+python3 parbakery.py /path/to/data --enrich --enrich-profile FILE
+```
+
+Without a profile, only the metrics that need no column roles run (the
+zero-argument quality set). A profile names the roles (target, quasi-
+identifiers, sensitive, timestamp, path columns) in YAML or JSON, and
+[`examples/enrich_maximal.yaml`](examples/enrich_maximal.yaml) shows the
+maximal version for the four areas. Trim it by deleting roles, or list the
+groups you want under `groups:`.
+
+parbake never imports AIDRIN; it would drag in Flask, Celery, and a newer
+Python than parbake's 3.8-and-pandas floor. Instead parbake writes one batch
+config per argument group to `<out>/enrich/<name>/`, runs `aidrin batch` as a
+subprocess (set the command with `--aidrin`), and reads the JSON back. A
+config is flat, so two metrics that want the same key for different columns
+cannot share one file: `columns` means one thing to correlations and another
+to representation-rate. Hence the groups, listed in `enrich.py`. Worked
+examples of the raw configs, runnable by hand, are in
+[`examples/aidrin_configs/`](examples/aidrin_configs/).
+
+AIDRIN reports a failed metric inside its JSON and still exits 0, so every
+group's status is read back, never trusted from the exit code. A timeout
+(10 minutes per group) or a missing `aidrin` command leaves a status string in
+the block and a note on the console, never a crashed pass. A `--skip-existing`
+rerun leaves the block as it is; adding `--enrich` re-measures the file and
+rewrites it. Either way, the block inside the Croissant is what says whether a
+file was ever enriched. One side effect to know about: differential privacy
+writes a noisy copy of the data wherever it runs, so each file's groups run
+inside its `enrich/` scratch directory, and that copy never lands beside the
+reports.
+
 ## Interrupted runs
 
 Two mechanisms, for two different situations:
@@ -226,10 +273,11 @@ measured; `NOTES.md` has the fuller reasoning.
 cd parbake && pytest
 ```
 
-About 310 tests. Measurement is tested against small CSVs in a temp directory;
+About 330 tests. Measurement is tested against small CSVs in a temp directory;
 resume is tested by killing reads at several points and comparing against
 straight reads; the Croissant is tested by rendering it and, where
-`mlcroissant` is installed, by checking the validation ladder.
+`mlcroissant` is installed, by checking the validation ladder; enrichment is
+tested against a stub `aidrin` script, never the real one.
 
 ## Modules
 
@@ -239,6 +287,7 @@ straight reads; the Croissant is tested by rendering it and, where
 | `workers.py` | worker processes and their progress messages, shared by every tool here |
 | `staging.py` | local copies for `--batch-local-copies` |
 | `previous_run.py` | `--skip-existing`: what a previous run left, read back |
+| `enrich.py` | `--enrich`: AIDRIN configs, runs, and the `_enrich` block |
 | `arguments.py` | flags shared by the tools, and `@` files |
 | `describe_csv.py` | measure one CSV; standalone entry point |
 | `measuring.py` | `ColumnSummary`, the per-column accumulators |

@@ -9,7 +9,7 @@ import argparse
 import shlex
 from pathlib import Path
 
-from settings import DEFAULT_WORKER_LIMIT
+from settings import DEFAULT_AIDRIN_COMMAND, DEFAULT_WORKER_LIMIT
 
 
 def read_argument_file_line(line):
@@ -55,3 +55,20 @@ def add_staging(parser):
     parser.add_argument(
         "--local-copy-dir", metavar="DIR", default=None,
         help="where --batch-local-copies puts the copies (default: $TMPDIR)")
+
+
+def add_enrich(parser):
+    """Add --enrich, --enrich-profile and --aidrin."""
+    parser.add_argument(
+        "--enrich", action="store_true",
+        help="after the pass, run AIDRIN readiness metrics over each documented "
+             "CSV and add an _enrich block to its par-baked Croissant")
+    parser.add_argument(
+        "--enrich-profile", metavar="FILE", default=None,
+        help="YAML or JSON naming the column roles AIDRIN needs (target, "
+             "quasi-identifiers, sensitive, timestamp, path columns...). "
+             "Without it, only the metrics that need no roles run")
+    parser.add_argument(
+        "--aidrin", metavar="CMD", default=DEFAULT_AIDRIN_COMMAND,
+        help="the aidrin command to run (default: %(default)s); AIDRIN stays "
+             "out of parbake's own environment")
