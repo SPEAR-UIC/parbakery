@@ -19,8 +19,10 @@ want the SAME key for DIFFERENT columns:
     where the rest matches).
 
 Put them in one config and whichever metric gets the wrong `columns` produces a
-meaningless number. So "run everything" splits into eight configs, grouped by
-the argument sets that can safely coexist.
+meaningless number. So "run everything" splits into nine configs, grouped by
+the argument sets that can safely coexist. The zero-argument ones, 01 and 09,
+run with no profile at all; 09 is AIDRIN's data-structure category kept apart
+from 01's data-quality one only because AIDRIN files them separately.
 
 Not covered here, on purpose:
 
@@ -29,9 +31,6 @@ Not covered here, on purpose:
   - outliers-custom: its rules are not a HeadlessConfig field, so batch cannot
     carry them. Use `aidrin run outliers-custom <file> --rule '...'` or the
     Python `run_metric("outliers-custom", ..., rules_json=...)`.
-  - data-structure metrics (constant-feature-count, max-pairwise-correlation,
-    skewness, kurtosis): zero-arg, could join group 01 but sit in a different
-    AIDRIN category, so they are separate in 09.
 
 Every config sets `save-images: false`; otherwise `aidrin batch` drops PNGs in
 /tmp/aidrin_images for each visualization-producing metric.

@@ -12,15 +12,17 @@ are not in scope because none of that can be measured. The
 
 Python 3.8 or newer (enforced by `settings.py`; developed on 3.12). No
 virtualenv ships with this directory, so run the modules with whatever
-`python3` has the dependencies.
+`python3` has the dependencies. Used together with the bakery, the pair needs
+Python 3.11 or newer: bakery sets that floor and imports parbake into its own
+process.
 
 ```
-pip install pandas psutil
+pip install numpy pandas psutil
 ```
 
-`psutil` is used only by the progress display. `describe_csv.py` alone needs
-just `pandas`. `croissant_to_md.py` and `parsing_tools/pod_logs.py` use only
-the standard library.
+`psutil` is used only by the progress display. `describe_csv.py` needs
+`pandas` and `numpy`, and nothing else. `croissant_to_md.py` and
+`parsing_tools/pod_logs.py` use only the standard library.
 
 ## Usage
 
@@ -114,6 +116,22 @@ is given); it is the same renderer the bakery uses. The second converts
 Kubernetes pod logs into a CSV/JSONL table, one row per log record. Point
 parbake at the CSV it writes; nothing calls `parbakery.py` for you.
 
+### Extracting one column
+
+Two helpers work the distinct values of a single column. Neither is called by
+the pipeline.
+
+```
+python3 utilities/unique_extractor.py DIR --column JOB_STATE --out states.csv
+python3 utilities/dedupe_values.py states.csv --out states_unique.csv
+```
+
+`unique_extractor.py` requires `--column` and `--out`, reads every CSV in the
+directory, and writes each file's distinct values, one per row; a value
+present in two files is written twice. `dedupe_values.py` keeps the header and
+reduces such a file to each value once, sorted. It removes exact repeats only:
+it does not merge values that differ in case or whitespace.
+
 ## Output
 
 ```
@@ -182,8 +200,10 @@ python3 parbakery.py /path/to/data --enrich
 python3 parbakery.py /path/to/data --enrich --enrich-profile FILE
 ```
 
-Without a profile, only the metrics that need no column roles run (the
-zero-argument quality set). A profile names the roles (target, quasi-
+Without a profile, only the metrics that need no column roles run: the
+zero-argument quality set (completeness, duplicity, outliers) and the
+data-structure set (constant-feature-count, max-pairwise-correlation,
+skewness, kurtosis). A profile names the roles (target, quasi-
 identifiers, sensitive, timestamp, path columns) in YAML or JSON, and
 [`examples/enrich_maximal.yaml`](examples/enrich_maximal.yaml) shows the
 maximal version for the four areas. Trim it by deleting roles, or list the
@@ -284,8 +304,7 @@ tested against a stub `aidrin` script, never the real one.
 | file | role |
 |---|---|
 | `parbakery.py` | scan a directory, describe each CSV, write the index; the command line |
-| `workers.py` | worker processes and their progress messages, shared by every tool here |
-| `staging.py` | local copies for `--batch-local-copies` |
+| `workers.py` | one worker process per file; its queue messages feed the parent's display |
 | `previous_run.py` | `--skip-existing`: what a previous run left, read back |
 | `enrich.py` | `--enrich`: AIDRIN configs, runs, and the `_enrich` block |
 | `arguments.py` | flags shared by the tools, and `@` files |

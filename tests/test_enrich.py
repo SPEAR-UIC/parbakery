@@ -132,13 +132,16 @@ def test_a_full_profile_runs_every_group_and_every_metric():
     assert ran == everything
 
 
-def test_no_profile_at_all_still_runs_the_zero_argument_quality_metrics():
+def test_no_profile_at_all_still_runs_the_zero_argument_metrics():
     groups = expand({})
-    assert {name for name, _, _ in groups} == {"quality_baseline", "quality_focused"}
+    assert {name for name, _, _ in groups} == {"quality_baseline", "quality_focused",
+                                               "data_structure"}
     for name, metrics, _keys in groups:
         if name == "quality_focused":
             assert metrics == ["feature-coverage-ratio"], \
                 "only the optional-threshold metric may run with no roles"
+        if name == "data_structure":
+            assert len(metrics) == 4, "the whole structure group takes no arguments"
 
 
 def test_a_groups_list_trims_the_run():
@@ -164,6 +167,7 @@ def test_the_columns_that_disagree_stay_in_separate_groups():
     for name, metrics, config_keys in expand(FULL_ROLES):
         assert "columns" not in config_keys or name in ("impact", "fairness",
                                                         "governance_hipaa", "privacy_dp")
+    assert keys["data_structure"] == set(), "the structure group keys nothing"
 
 
 # --- the configs written for aidrin ---

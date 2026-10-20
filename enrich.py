@@ -68,6 +68,17 @@ GROUPS = {
             "variable-unit-validation": {"needs": {"unit-metadata-file": "unit_metadata_file"}},
         },
     },
+    # AIDRIN's data-structure category: four metrics that take no argument at
+    # all, so they need no role, run on every file, and share one config
+    # because there is no key for them to disagree about.
+    "data_structure": {
+        "metrics": {
+            "constant-feature-count": {},
+            "max-pairwise-correlation": {},
+            "skewness": {},
+            "kurtosis": {},
+        },
+    },
     "impact": {
         "metrics": {
             "correlations": {"needs": {"columns": "correlation_columns"}},
