@@ -321,6 +321,7 @@ tested against a stub `aidrin` script, never the real one.
 | `parsing_tools/pod_logs.py` | Kubernetes pod logs to a table |
 | `utilities/unique_extractor.py` | distinct values of one column across a directory; `dedupe_values.py` reduces them |
 | `skills/reading-croissant-datasets/` | instructions for reading a Croissant with its data |
+| `skills/using-alcf-croissants/` | instructions for analyzing an ALCF dataset through its card |
 
 `docs/` holds pipeline diagrams and a pointer to the design notes. `NOTES.md`
 is the reasoning: why it works this way, what was measured to decide that,
