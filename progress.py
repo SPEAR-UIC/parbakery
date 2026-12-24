@@ -1,11 +1,11 @@
-"""parbake/progress.py - progress display for several files at once, one line per file
+"""parbake_v2/progress.py - progress display for several files at once, one line per file
 
     [1/4] POLARIS_20220809_20221231.csv  [##########----------]  52%   20,480 rows   0.8s
     [3/4] id_mapping.csv                                          waiting
 On a terminal: redrawn in place. Otherwise: one line per file as it finishes.
 Resource line: memory and cores busy across the process tree.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import os
@@ -17,7 +17,6 @@ from collections import Counter
 import psutil
 
 from reporting import describe_bytes, describe_seconds, truncate_end, truncate_start
-from settings import SINGLE_VALUE_THRESHOLD
 
 BAR_WIDTH = 20
 FILLED = "#"
@@ -37,8 +36,7 @@ def terminal_size():
 
 
 def fit_line(line, limit):
-    """Return line cut to limit, at a field boundary (two spaces) where possible.
-    A cut last field keeps an ellipsis if SHORTEST_CUT_FIELD shows, else is dropped."""
+    """Return line cut to limit at a field boundary (two spaces), else ending in an ellipsis."""
     if len(line) <= limit:
         return line
     cut = line[:limit]
@@ -66,8 +64,6 @@ DISPLAY_KEY = (
     "rows      rows checked",
     "cols      columns checked",
     "time      time elapsed",
-    f"constant  flagged columns holding the same value {SINGLE_VALUE_THRESHOLD:.0%}+ of the time",
-    "check     flagged for an anonymity check",
 )
 STAGING_KEY = ("copying   being copied to local disk, not yet read",)
 
@@ -78,8 +74,6 @@ def print_key(say=print, staging=False):
     for line in DISPLAY_KEY + (STAGING_KEY if staging else ()):
         say(f"    {line}")
 
-
-# --- what the run is costing ---
 
 TOTAL_CORES = psutil.cpu_count() or 1
 
@@ -151,8 +145,6 @@ class ResourceMonitor:
                 f"  |  {describe_bytes(reading['memory_bytes'])} in use"
                 f"  |  {cpu_text} of {TOTAL_CORES} cores busy")
 
-
-# --- the display ---
 
 class FileProgress:
     """One file's state, rows read and timing."""

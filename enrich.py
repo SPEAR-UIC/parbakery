@@ -1,50 +1,23 @@
-"""parbake/enrich.py - Enrich: AIDRIN readiness measurements added to par-baked Croissants
+"""parbake_v2/enrich.py - AIDRIN through its command line: configs, runs, results
 
-Runs at the end of a --enrich pass: for every documented CSV, run AIDRIN's
-readiness metrics and add an "_enrich" block to its Croissant, beside
-"_parbake_measurements". The block travels with the file, so --skip-existing
-can still see what was enriched.
+parbake never imports AIDRIN (Flask, Celery, a newer Python); every call is a subprocess.
 
-parbake never imports AIDRIN: it pulls in Flask, Celery, and a newer Python
-than parbake's 3.8-and-pandas floor. All contact is through the aidrin CLI.
-
-An AIDRIN batch config is flat: every key applies to every metric listed.
-Metrics disagree on what "columns" means, so one config cannot serve them all,
-and a profile expands into one config per GROUPS entry. A metric runs only
-when the profile names every role it needs; a missing role skips that metric,
-not the group.
-
-AIDRIN reports a failed metric inside its JSON and still exits 0, so results
-are read back; an exit code proves nothing.
-
-Authors: Melanie Cornelius, GitHub Copilot
+Authors: Melanie Cornelius
 """
 
-import hashlib
 import json
+import shutil
 import subprocess
-from datetime import datetime
 from pathlib import Path
 
-from settings import (ENRICH_SUBDIRECTORY, ENRICH_TIMEOUT_SECONDS,
-                      VERSION_TIMEOUT_SECONDS)
-from sources import dataset_stem
+from settings import ENRICH_TIMEOUT_SECONDS, VERSION_TIMEOUT_SECONDS
 
-ENRICH_KEY = "_enrich"
-ENRICH_BANNER = ("ENRICHED. AIDRIN READINESS MEASUREMENTS, MACHINE GENERATED, "
-                 "NOT REVIEWED BY A HUMAN.")
-ENRICH_WARNING = (
-    "These are measurements over the source CSV, not judgements. The column "
-    "roles came from a profile nobody reviewed: wrong quasi-identifiers or "
-    "sensitive columns produce falsely reassuring privacy results. Confirm the "
-    "roles before repeating any number from this block."
-)
-
-# --- the argument groups -----------------------------------------------------
-# Each metric maps AIDRIN config keys to profile roles: "needs" must all be
-# present for the metric to run, "optional" are added when present. Groups
-# exist because metrics in one config must agree on every key they share,
-# and "columns" never agrees.
+# A batch config applies every key to every metric in it, and metrics disagree on
+# what "columns" means, so each group gets its own config.
+# Each metric maps AIDRIN config keys to roles: every "needs" role must be set
+# for the metric to run; "optional" roles are passed when set.
+# A key HeadlessConfig does not define fails its whole group, so a metric whose
+# arguments the batch interface cannot carry is left out: see UNSUPPORTED.
 
 GROUPS = {
     "quality_baseline": {
@@ -58,21 +31,21 @@ GROUPS = {
         "metrics": {
             "row-level-completeness": {"needs": {"required-columns": "required_columns"}},
             "duplicity-by-features": {"needs": {"duplicate-columns": "duplicate_columns"}},
-            "feature-coverage-ratio": {"needs": {}, "optional": {"threshold": "threshold"}},
-            "temporal-completeness": {"needs": {"timestamp-column": "timestamp_column"},
-                                      "optional": {"frequency": "frequency"}},
-            "null-count-trend": {"needs": {"batch-column": "batch_column"},
-                                 "optional": {"target-columns": "target_columns"}},
+            # Required arguments as of AIDRIN 2026.10.1 (aidrin list).
+            "feature-coverage-ratio": {"needs": {"threshold": "threshold"}},
+            "temporal-completeness": {"needs": {"timestamp-column": "timestamp_column",
+                                                "frequency": "frequency"}},
+            "null-count-trend": {"needs": {"batch-column": "batch_column",
+                                           "target-columns": "target_columns"}},
             "file-reference-validation": {"needs": {"path-targets": "path_targets"},
                                           "optional": {"base-dir": "base_dir"}},
-            "variable-unit-validation": {"needs": {"unit-metadata-file": "unit_metadata_file"}},
         },
     },
-    # AIDRIN's data-structure category: four metrics that take no argument at
-    # all, so they need no role, run on every file, and share one config
-    # because there is no key for them to disagree about.
+    # No arguments, so no roles: these run on every file.
     "data_structure": {
         "metrics": {
+            # Reports every variable unresolved with no sidecar, which is the useful answer.
+            "variable-unit-validation": {"optional": {"unit-metadata-file": "unit_metadata_file"}},
             "constant-feature-count": {},
             "max-pairwise-correlation": {},
             "skewness": {},
@@ -82,16 +55,16 @@ GROUPS = {
     "impact": {
         "metrics": {
             "correlations": {"needs": {"columns": "correlation_columns"}},
-            "feature-relevance": {"needs": {"target-column": "target_column"},
-                                  "optional": {"categorical-columns": "categorical_columns",
-                                               "numerical-columns": "numerical_columns"}},
+            "feature-relevance": {"needs": {"target-column": "target_column",
+                                            "categorical-columns": "categorical_columns",
+                                            "numerical-columns": "numerical_columns"}},
         },
     },
     "fairness": {
         "metrics": {
             "class-imbalance": {"needs": {"target-column": "target_column"},
                                 "optional": {"distance-metric": "distance_metric"}},
-            "statistical-rates": {"needs": {"y-true-column": "target_column",
+            "statistical-rates": {"needs": {"target-column": "target_column",
                                             "sensitive-attribute-column": "sensitive_attribute_column"}},
             "representation-rate": {"needs": {"columns": "representation_columns"}},
         },
@@ -120,13 +93,16 @@ GROUPS = {
         },
     },
     "privacy_dp": {
-        # differential-privacy writes ./noisy/noisy_data.csv beside its cwd;
-        # every group of a file runs in that file's scratch directory instead.
+        # Writes ./noisy/noisy_data.csv; groups run in a scratch directory.
         "metrics": {
             "differential-privacy": {"needs": {"columns": "dp_columns", "epsilon": "epsilon"}},
         },
     },
 }
+
+# AIDRIN 2026.10.1 offers these, but no HeadlessConfig field carries their
+# arguments, so they can only be run one file at a time from the command line.
+UNSUPPORTED = {"outliers-custom": "rules-json is not a batch config key"}
 
 
 def is_empty(value):
@@ -134,41 +110,10 @@ def is_empty(value):
     return value is None or value == "" or value == []
 
 
-def load_profile(path):
-    """Return the parsed profile: a dict with at least a "roles" mapping.
-
-    None means no profile. .yaml needs PyYAML, which parbake does not require;
-    .json always works.
-    """
-    if path is None:
-        return {"roles": {}, "groups": None}
-    text = Path(path).read_text(encoding="utf-8")
-    if Path(path).suffix.lower() in (".yaml", ".yml"):
-        try:
-            import yaml
-        except ImportError:
-            raise SystemExit("an .yaml enrich profile needs PyYAML; install it in the "
-                             "environment running parbake, or write the profile as .json")
-        profile = yaml.safe_load(text)
-    else:
-        profile = json.loads(text)
-    if not isinstance(profile, dict):
-        raise SystemExit(f"enrich profile {path} is not a mapping")
-    profile.setdefault("roles", {})
-    profile.setdefault("groups", None)
-    return profile
-
-
-def expand(roles, wanted=None):
-    """Return [(group, [metrics], {config keys})] this profile can run.
-
-    wanted: group names to consider, so a profile can trim. A group with no
-    runnable metric does not appear.
-    """
+def expand(roles):
+    """Return [(group, [metrics], {config keys})] for every group with a runnable metric."""
     chosen = []
     for name, group in GROUPS.items():
-        if wanted and name not in wanted:
-            continue
         metrics, keys = [], {}
         for metric, rules in group["metrics"].items():
             needs = rules.get("needs", {})
@@ -185,22 +130,27 @@ def expand(roles, wanted=None):
 
 
 def aidrin_version(command):
-    """Return the aidrin --version text, or None. Never raises."""
-    try:
-        finished = subprocess.run([command, "--version"], capture_output=True,
-                                  text=True, timeout=VERSION_TIMEOUT_SECONDS)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if finished.returncode != 0:
-        return None
-    return (finished.stdout or finished.stderr).strip() or None
+    """Return AIDRIN's version, or None; never raises."""
+    # AIDRIN 2026.10.1 has no --version: fall back to the package metadata.
+    found = shutil.which(command)
+    asks = [[command, "--version"]]
+    if found:
+        python = Path(found).resolve().parent / "python"
+        asks.append([str(python), "-c",
+                     "import importlib.metadata as m; print('aidrin', m.version('aidrin'))"])
+    for ask in asks:
+        try:
+            finished = subprocess.run(ask, capture_output=True, text=True,
+                                      timeout=VERSION_TIMEOUT_SECONDS)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if finished.returncode == 0 and finished.stdout.strip():
+            return finished.stdout.strip()
+    return None
 
 
 def write_configs(config_directory, csv_path, groups):
-    """Write one flat batch config per group; return {group: (path, metrics)}.
-
-    JSON, not YAML: people write profiles, machines write these.
-    """
+    """Write one batch config per group; return {group: config path}."""
     config_directory.mkdir(parents=True, exist_ok=True)
     written = {}
     for name, metrics, keys in groups:
@@ -209,7 +159,7 @@ def write_configs(config_directory, csv_path, groups):
         path = config_directory / f"{name}.json"
         with path.open("w", encoding="utf-8") as handle:
             json.dump(config, handle, indent=2)
-        written[name] = (path, metrics)
+        written[name] = path
     return written
 
 
@@ -222,123 +172,25 @@ def read_results(result_path):
 
 
 def run_group(command, config_path, result_path, work_directory):
-    """Run one batch config; return (status, {metric: error}) for the failures.
-
-    work_directory is the scratch directory: side files AIDRIN writes on its
-    own, such as the DP noisy CSV, never land beside the reports.
-    """
+    """Run one batch config in work_directory; return its status line."""
     command_line = [command, "batch", str(config_path), "-o", str(result_path)]
     try:
         finished = subprocess.run(command_line, capture_output=True, text=True,
                                   cwd=work_directory, timeout=ENRICH_TIMEOUT_SECONDS)
     except FileNotFoundError:
-        return "aidrin not found", {}
+        return "aidrin not found"
     except subprocess.TimeoutExpired:
-        return f"timed out after {ENRICH_TIMEOUT_SECONDS} s", {}
+        return f"timed out after {ENRICH_TIMEOUT_SECONDS} s"
     except OSError as problem:
-        return f"could not run: {problem}", {}
+        return f"could not run: {problem}"
 
     results = read_results(result_path)
     if results is None:
         last = (finished.stderr or finished.stdout or "").strip().splitlines()
         detail = f": {last[-1][:200]}" if last else ""
-        return f"no result written (exit {finished.returncode}{detail})", {}
-
+        return f"no result written (exit {finished.returncode}{detail})"
     # A failed metric is an "Error" key beside the successes, not a bad exit.
-    errors = {metric: {"error": str(payload["Error"])[:300]}
-              for metric, payload in results.items()
-              if isinstance(payload, dict) and "Error" in payload}
-    if finished.returncode == 0 and not errors:
-        return "ok", errors
-    return (f"{len(errors)} metric(s) reported errors "
-            f"(exit {finished.returncode})", errors)
-
-
-def run_one_file(csv_path, output_directory, profile, command):
-    """Return the _enrich block for one CSV.
-
-    A metric that cannot run becomes a status string; the caller guards the
-    exceptions that are left.
-    """
-    roles = profile.get("roles", {})
-    groups = expand(roles, profile.get("groups"))
-    block = {
-        "warning": ENRICH_WARNING,
-        "banner": ENRICH_BANNER,
-        "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "aidrin_version": aidrin_version(command),
-        "source_file": str(csv_path),
-        "roles_used": roles,
-        "groups": {},
-    }
-    if not groups:
-        block["note"] = ("the profile named no roles a metric could use; "
-                         "only this note is here")
-        return block
-
-    scratch = output_directory / ENRICH_SUBDIRECTORY / dataset_stem(Path(csv_path).name)
-    configs = write_configs(scratch, csv_path, groups)
-    for name, metrics, _keys in groups:
-        config_path, _ = configs[name]
-        result_path = scratch / f"{name}.results.json"
-        status, errors = run_group(command, config_path, result_path, scratch)
-        record = {"metrics": metrics, "status": status,
-                  "results_file": result_path.name}
-        if errors:
-            record["metric_errors"] = errors
-        block["groups"][name] = record
-    return block
-
-
-def attach(croissant_path, block):
-    """Add the _enrich block to a par-baked Croissant, in place. Return success."""
-    try:
-        document = json.loads(croissant_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    document[ENRICH_KEY] = block
-    with croissant_path.open("w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2)
-    return True
-
-
-def profile_digest(path):
-    """Return a short hash of the profile, so a block says what made it."""
-    if path is None:
-        return None
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
-
-
-def enrich_documented_files(outcomes, output_directory, profile_path, command):
-    """Enrich every documented CSV in outcomes (fresh or skipped); return a summary.
-
-    An outcome without a croissant_path -- a failure, or --no-croissant -- is
-    left alone. A broken enrichment costs numbers, never the finished pass.
-    """
-    summary = {"ran": 0, "attached": 0, "skipped_files": 0, "problems": []}
-    try:
-        profile = load_profile(profile_path)
-    except (Exception, SystemExit) as bad_profile:
-        # SystemExit is how load_profile reports a missing PyYAML.
-        summary["problems"].append(f"enrich profile: {bad_profile}")
-        return summary
-    for outcome in outcomes:
-        croissant_path = outcome.get("croissant_path")
-        if not outcome.get("ok") or not croissant_path:
-            summary["skipped_files"] += 1
-            continue
-        csv_path = Path(outcome["file"])
-        try:
-            block = run_one_file(csv_path, output_directory, profile, command)
-        except Exception as problem:
-            summary["problems"].append(f"{csv_path.name}: {type(problem).__name__}"
-                                       f": {problem}")
-            continue
-        block["profile"] = (str(profile_path) if profile_path else None)
-        block["profile_digest"] = profile_digest(profile_path)
-        if attach(Path(croissant_path), block):
-            summary["attached"] += 1
-        else:
-            summary["problems"].append(f"no Croissant to attach to: {csv_path.name}")
-        summary["ran"] += 1
-    return summary
+    failed = sum(isinstance(payload, dict) and "Error" in payload for payload in results.values())
+    if finished.returncode == 0 and not failed:
+        return "ok"
+    return f"{failed} metric(s) reported errors (exit {finished.returncode})"

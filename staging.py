@@ -1,10 +1,8 @@
-"""parbake/staging.py - local copies of files for --batch-local-copies
+"""parbake_v2/staging.py - local copies of files for --batch-local-copies
 
 For Lustre and similar, where each file open costs a metadata round trip.
-Each worker copies its file, reads the copy, deletes it.
-Never more copies, or readers on the shared filesystem, than workers.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import os
@@ -48,8 +46,7 @@ class StagingArea:
 
 @contextmanager
 def staged_copy(root, original):
-    """Yield (path to read, copy problem) for original copied into root.
-    With no root, or on a failed copy, yield the original itself."""
+    """Yield (path to read, copy problem); the original itself with no root or on a failed copy."""
     original = Path(original)
     if root is None:
         yield original, None
@@ -61,6 +58,7 @@ def staged_copy(root, original):
         try:
             # copy2 keeps size and mtime, which checkpoints fingerprint.
             shutil.copy2(original, destination)
+        # Any copy failure is that file's to report, not the run's to stop.
         except Exception as problem:
             yield original, problem
         else:

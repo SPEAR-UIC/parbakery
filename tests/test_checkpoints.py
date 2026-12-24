@@ -1,8 +1,6 @@
-"""parbake/tests/test_checkpoints.py - tests for checkpoints and resuming (checkpoints.py)
+"""parbake_v2/tests/test_checkpoints.py - tests for checkpoints and resuming (checkpoints.py)
 
-Run: pytest tests/test_checkpoints.py
-
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import json
@@ -18,6 +16,7 @@ from checkpoints import (
 from describe_csv import describe_csv
 from identifiers import IdentifierCheck
 from measuring import ColumnSummary
+from staging import StagingArea, staged_copy
 
 SETTINGS = fingerprint_settings(",", 1000, None)
 
@@ -41,8 +40,6 @@ def summaries_for(names):
     """Return an empty ColumnSummary for each name."""
     return {name: ColumnSummary(name, i) for i, name in enumerate(names)}
 
-
-# --- saving ---
 
 def test_a_checkpoint_is_written_where_it_says(store, csv_file):
     written = store.save("jobs", csv_file, SETTINGS, 100, summaries_for(["a"]))
@@ -76,8 +73,6 @@ def test_a_small_file_never_reaches_a_checkpoint(tmp_path, csv_file):
     describe_csv(csv_file, checkpoints=big_interval)
     assert big_interval.outstanding() == []
 
-
-# --- refusing a checkpoint ---
 
 def test_a_missing_checkpoint_is_not_an_error(store, csv_file):
     found, reason = store.load("jobs", csv_file, SETTINGS)
@@ -138,8 +133,6 @@ def test_a_checkpoint_with_no_progress_is_refused(store, csv_file):
     assert found is None
 
 
-# --- removing checkpoints ---
-
 def test_a_finished_file_loses_its_checkpoint(store, csv_file):
     store.save("jobs", csv_file, SETTINGS, 100, summaries_for(["a"]))
     store.discard("jobs")
@@ -166,8 +159,6 @@ def test_clearing_never_touches_files_it_did_not_write(store, csv_file):
     assert stranger.read_text() == "mine"
     assert not store.path_for("one").exists()
 
-
-# --- resuming ---
 
 def test_an_interrupted_read_resumes_to_an_identical_result(tmp_path):
     """Includes a column over the value cap, where a merge-based scheme fails."""
@@ -227,6 +218,34 @@ def test_resuming_works_for_a_column_that_hit_the_value_cap(tmp_path):
                      on_progress=stop_once_saved)
     resumed = describe_csv(path, values_tracked=100, checkpoints=store)
 
+    assert resumed["columns"] == straight["columns"]
+
+
+def test_a_staged_read_resumes_on_the_next_staged_run(tmp_path):
+    """Each run copies to a new local path; the checkpoint must key on the original."""
+    path = tmp_path / "big.csv"
+    path.write_text("name,code\n" + "".join(f"user{n % 11},{n % 5}\n" for n in range(5_000)))
+    straight = describe_csv(path)
+    store = CheckpointStore(tmp_path / "cp", enabled=True, every_rows=500)
+
+    class Interrupted(Exception):
+        """Raised to simulate a kill."""
+        pass
+
+    def stop_once_saved(rows, seconds):
+        """Raise Interrupted once a checkpoint exists."""
+        if store.outstanding():
+            raise Interrupted()
+
+    with StagingArea(tmp_path / "stage") as area, staged_copy(area.root, path) as (copy, _):
+        with pytest.raises(Interrupted):
+            describe_csv(copy, checkpoints=store, on_progress=stop_once_saved, record_as=path)
+    assert store.outstanding(), "nothing was checkpointed, so nothing is being tested"
+
+    with StagingArea(tmp_path / "stage") as area, staged_copy(area.root, path) as (copy, _):
+        resumed = describe_csv(copy, checkpoints=store, record_as=path)
+
+    assert resumed["file"]["resumed_from_row"], resumed["file"]["checkpoint_note"]
     assert resumed["columns"] == straight["columns"]
 
 

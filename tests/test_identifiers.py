@@ -1,8 +1,6 @@
-"""parbake/tests/test_identifiers.py - tests for the identifier check (identifiers.py)
+"""parbake_v2/tests/test_identifiers.py - tests for the identifier check (identifiers.py)
 
-Run: pytest tests/test_identifiers.py
-
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import pandas
@@ -11,17 +9,22 @@ from describe_csv import describe_csv
 from identifiers import IdentifierCheck, watched_words
 
 
-# --- which columns are checked ---
-
 def test_flags_columns_whose_name_suggests_an_identifier():
     assert watched_words("username")
     assert watched_words("project_name")
     assert not watched_words("runtime_seconds")
 
 
-def test_column_name_matching_ignores_case_and_looks_inside_the_name():
+def test_column_name_matching_ignores_case():
     """USERNAME_GENID is anonymised but still worth a human look."""
     assert watched_words("USERNAME_GENID")
+
+
+def test_watched_words_match_whole_name_parts_only():
+    """A watched word inside a longer part does not count, and "name" is not watched."""
+    assert watched_words("USER") == ["user"]
+    for name in ("MACHINE_NAME", "QUEUE_NAME", "FLUID_TEMP"):
+        assert watched_words(name) == []
 
 
 def test_ordinary_column_names_are_not_flagged():
@@ -34,8 +37,6 @@ def test_columns_with_unremarkable_names_are_left_alone():
     check.check_batch("runtime_seconds", pandas.Series(["1", "2", "3"]))
     assert check.columns_of_concern() == []
 
-
-# --- all-digit share ---
 
 def test_a_column_of_real_usernames_is_flagged():
     """ALCF usernames always contain letters."""
@@ -83,8 +84,6 @@ def test_shares_are_counted_across_batches():
     assert check.columns_of_concern()[0]["all_digit_share"] == 0.5
 
 
-# --- paths ---
-
 def test_a_path_column_is_picked_up_even_with_a_dull_name():
     """"script" is not a watched word; the values are paths."""
     check = IdentifierCheck()
@@ -108,8 +107,6 @@ def test_values_that_merely_mention_a_path_are_not_path_columns():
     check.check_batch("notes", pandas.Series(["see /home/x for details"]))
     assert check.columns_of_concern() == []
 
-
-# --- inside describe_csv ---
 
 def test_the_check_runs_during_the_normal_read(tmp_path):
     csv_path = tmp_path / "leaky.csv"

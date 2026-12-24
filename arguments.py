@@ -1,15 +1,15 @@
-"""parbake/arguments.py - command-line flags shared by parbakery.py and the utilities
+"""parbake_v2/arguments.py - command-line flags shared by parbakery.py and the utilities
 
 Every parser reads flags from @files too; later flags win.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import argparse
 import shlex
 from pathlib import Path
 
-from settings import DEFAULT_AIDRIN_COMMAND, DEFAULT_WORKER_LIMIT
+from settings import DEFAULT_WORKER_LIMIT
 
 
 def read_argument_file_line(line):
@@ -57,18 +57,3 @@ def add_staging(parser):
         help="where --batch-local-copies puts the copies (default: $TMPDIR)")
 
 
-def add_enrich(parser):
-    """Add --enrich, --enrich-profile and --aidrin."""
-    parser.add_argument(
-        "--enrich", action="store_true",
-        help="after the pass, run AIDRIN readiness metrics over each documented "
-             "CSV and add an _enrich block to its par-baked Croissant")
-    parser.add_argument(
-        "--enrich-profile", metavar="FILE", default=None,
-        help="YAML or JSON naming the column roles AIDRIN needs (target, "
-             "quasi-identifiers, sensitive, timestamp, path columns...). "
-             "Without it, only the metrics that need no roles run")
-    parser.add_argument(
-        "--aidrin", metavar="CMD", default=DEFAULT_AIDRIN_COMMAND,
-        help="the aidrin command to run (default: %(default)s); AIDRIN stays "
-             "out of parbake's own environment")

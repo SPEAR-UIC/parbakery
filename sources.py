@@ -1,8 +1,8 @@
-"""parbake/sources.py - which files are read, their compression, and row estimates
+"""parbake_v2/sources.py - which files are read, their compression, and row estimates
 
 Row estimates only feed a progress bar; compression detection must be exact.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import bz2
@@ -28,7 +28,6 @@ DECOMPRESSORS = {
     ".xz": lzma.LZMADecompressor,
 }
 
-# Estimation samples.
 SAMPLE_BYTES = 1 << 16
 SAMPLE_POINTS = 8
 COMPRESSED_SAMPLE_BYTES = 1 << 18
@@ -76,6 +75,7 @@ def estimate_compressed_rows(path, suffix):
                     break
                 fed += len(block)
                 produced += decompressor.decompress(block)
+    # An estimate only feeds the progress bar: any read or decompression error means none.
     except Exception:
         return None
 
@@ -87,8 +87,7 @@ def estimate_compressed_rows(path, suffix):
 
 
 def estimate_row_count(path):
-    """Return estimated rows, or None if the file is too small or odd to say.
-    Count small files; sample larger ones at evenly spaced points."""
+    """Return estimated rows, or None if the file is too small or odd to say."""
     path = Path(path)
     file_size = path.stat().st_size
     if file_size == 0:

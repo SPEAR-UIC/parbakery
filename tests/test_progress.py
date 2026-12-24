@@ -1,9 +1,8 @@
-"""parbake/tests/test_progress.py - tests for the progress display (progress.py)
+"""parbake_v2/tests/test_progress.py - tests for the progress display (progress.py)
 
-Run: pytest tests/test_progress.py
 A FakeTerminal stream stands in for a tty; pyte is optional.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import io
@@ -21,8 +20,6 @@ from progress import (
     truncate_start,
 )
 
-
-# --- render_bar ---
 
 @pytest.mark.parametrize("fraction, expected", [
     (0.0, "-" * 20),
@@ -44,8 +41,6 @@ def test_the_bar_cannot_overflow(fraction):
     assert len(bar) == BAR_WIDTH
 
 
-# --- durations and names ---
-
 @pytest.mark.parametrize("seconds, expected", [
     (5, "5s"), (45, "45s"), (90, "1m30s"), (3700, "1h01m"), (7325, "2h02m"),
 ])
@@ -63,8 +58,6 @@ def test_a_long_name_is_trimmed_from_the_left():
 def test_a_short_name_is_left_alone():
     assert truncate_start("jobs.csv", 25) == "jobs.csv"
 
-
-# --- FileProgress ---
 
 def test_a_waiting_file_says_so():
     progress = FileProgress("jobs.csv", estimated_rows=100)
@@ -108,8 +101,6 @@ def test_a_failed_file_says_so():
     line = progress.line(1, 1, 20)
     assert "FAILED" in line and "ParserError" in line
 
-
-# --- ProgressDisplay ---
 
 class FakeTerminal(io.StringIO):
     """StringIO that reports itself as a terminal."""
@@ -186,6 +177,7 @@ def test_updates_reach_the_right_file():
 def test_an_update_for_an_unknown_file_is_ignored():
     display = ProgressDisplay(["a.csv"], stream=io.StringIO())
     display.update("nonexistent.csv", state="reading")
+    assert list(display.by_name) == ["a.csv"] and display.by_name["a.csv"].state == "waiting"
 
 
 def test_the_clock_starts_when_a_file_starts():
@@ -226,14 +218,16 @@ def test_a_non_terminal_reports_each_file_once_when_it_finishes():
     assert stream.getvalue().count("done") == 1
 
 
-# --- DISPLAY_KEY ---
+def test_the_key_explains_the_words_a_line_shows_and_nothing_else():
+    """Measured cases: "dull" shipped with no key entry; "constant" and "check" stayed after they left."""
+    from progress import DISPLAY_KEY, FileProgress
 
-def test_the_key_explains_every_word_the_display_uses():
-    """Measured case: "dull" shipped with no key entry."""
-    from progress import DISPLAY_KEY
-
+    progress = FileProgress("jobs.csv", estimated_rows=100)
+    progress.state, progress.rows_read, progress.note = "done", 100, "3 cols"
+    shown = set(progress.line(1, 1, 20).split())
     explained = {line.split()[0] for line in DISPLAY_KEY}
-    assert {"rows", "cols", "time", "constant", "check"} <= explained
+    assert explained == {"rows", "cols", "time"}
+    assert {"rows", "cols"} <= shown
 
 
 def test_the_key_prints_each_term_with_its_meaning():
@@ -243,11 +237,9 @@ def test_the_key_prints_each_term_with_its_meaning():
 
     text = "\n".join(said)
     assert "key" in text
-    for term in ("rows", "cols", "time", "constant", "check"):
+    for term in ("rows", "cols", "time"):
         assert term in text
 
-
-# --- ResourceMonitor ---
 
 def test_the_resource_line_reports_workers_memory_and_cpu():
     from progress import ResourceMonitor
@@ -357,7 +349,6 @@ def test_the_tree_reaches_grandchildren_not_just_children():
         grandparent.wait()
 
 
-# --- more files than screen rows ---
 # The cursor cannot move above the screen top, so a taller frame scrolls on every redraw.
 
 def many_files(count=1226):
@@ -483,7 +474,6 @@ def test_the_resource_line_is_not_read_on_the_redraw_clock():
     assert RESOURCE_SECONDS >= 5.0
 
 
-# --- terminal width ---
 # A wrapped line makes the cursor-up redraw land short and leave a stale frame behind.
 
 LONG_NAMES = ["ANL-ALCF-MACHINESTATUS-THETAGPU_20200922_20201231.csv",

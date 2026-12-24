@@ -1,11 +1,23 @@
 [project]
-name = "parbake"
-version = "0.1.0"
-description = "Documents directories of HPC data files."
-requires-python = ">=3.8"
+name = "parbake_v2"
+version = "2.0.0b3"
+description = "Drafts collection and dataset foundation data cards from HPC data files."
+# The card model's dataclasses use X | None annotations.
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas>=2.0",    # to_datetime(format="ISO8601")
+    "psutil",
+    "rdflib>=6.0",    # JSON-LD context expansion, for CORE-01
+]
+
+[project.optional-dependencies]
+# An advisory cross-check of Croissant cards; never required.
+mlcroissant = ["mlcroissant"]
+test = ["pytest"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "parsing_tools/tests"]
+testpaths = ["tests"]
 # Modules are imported by name from the repository root.
 pythonpath = ["."]
 python_files = ["test_*.py"]

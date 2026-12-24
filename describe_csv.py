@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""parbake/describe_csv.py - describe what is in one CSV file
+"""parbake_v2/describe_csv.py - describe what is in one CSV file
 
 Usage: python3 describe_csv.py data.csv [--preview N] [--json out.json]
 All values are read as text: "NA" stays a word.
 A preview and a full scan measure the same things.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import argparse
@@ -47,11 +47,25 @@ def batches_from(path, separator, column_names, batch_rows, skip_rows, preview_r
             return
 
 
+def resume(checkpoints, stem, original, fingerprint, column_names, values_tracked,
+           summaries, identifier_check):
+    """Return (rows read, summaries, row resumed from, note), from a checkpoint if one fits."""
+    if checkpoints is None:
+        return 0, summaries, None, None
+    saved, note = checkpoints.load(stem, original, fingerprint)
+    if not saved:
+        return 0, summaries, None, note
+    rows_read, summaries, identifier_state = checkpoints.rebuild(saved, column_names, values_tracked)
+    if identifier_state and identifier_check is not None:
+        identifier_check.restore(identifier_state)
+    return rows_read, summaries, rows_read, note
+
+
 def describe_csv(path, separator=",", preview_rows=None, batch_size=None,
                  values_tracked=DEFAULT_VALUES_TRACKED, values_shown=DEFAULT_VALUES_SHOWN,
                  identifier_check=None, on_progress=None, checkpoints=None, record_as=None):
-    """Read a CSV, measure every column, return the summary dict.
-    preview_rows=None reads all rows; record_as names the file when path is a local copy."""
+    """Measure every column of a CSV; return the summary dict."""
+    # preview_rows=None reads every row; record_as names the file when path is a staged copy.
     path = Path(path)
     started_at = time.monotonic()
     column_names = read_header(path, separator)
@@ -63,15 +77,11 @@ def describe_csv(path, separator=",", preview_rows=None, batch_size=None,
 
     stem = dataset_stem(path)
     fingerprint = fingerprint_settings(separator, values_tracked, preview_rows)
-    rows_read, resumed_from, checkpoint_note = 0, None, None
-    if checkpoints is not None:
-        saved, checkpoint_note = checkpoints.load(stem, path, fingerprint)
-        if saved:
-            rows_read, summaries, identifier_state = checkpoints.rebuild(
-                saved, column_names, values_tracked)
-            if identifier_state and identifier_check is not None:
-                identifier_check.restore(identifier_state)
-            resumed_from = rows_read
+    # Key on the original: a staged copy has a new path every run.
+    original = Path(record_as) if record_as else path
+    rows_read, summaries, resumed_from, checkpoint_note = resume(
+        checkpoints, stem, original, fingerprint, column_names, values_tracked,
+        summaries, identifier_check)
     rows_at_last_save = rows_read
 
     for batch in batches_from(path, separator, column_names, batch_rows, rows_read,
@@ -82,7 +92,7 @@ def describe_csv(path, separator=",", preview_rows=None, batch_size=None,
                 identifier_check.check_batch(name, batch[name])
         rows_read += len(batch)
         if checkpoints is not None and checkpoints.is_due(rows_read, rows_at_last_save):
-            checkpoints.save(stem, path, fingerprint, rows_read, summaries, identifier_check)
+            checkpoints.save(stem, original, fingerprint, rows_read, summaries, identifier_check)
             rows_at_last_save = rows_read
         if on_progress is not None:
             on_progress(rows_read, time.monotonic() - started_at)

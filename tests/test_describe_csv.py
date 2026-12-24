@@ -1,9 +1,8 @@
-"""parbake/tests/test_describe_csv.py - tests for measuring a CSV (describe_csv.py)
+"""parbake_v2/tests/test_describe_csv.py - tests for measuring a CSV (describe_csv.py)
 
-Run: pytest tests/test_describe_csv.py
 Most tests read EXAMPLE_CSV; every expected value can be counted by hand.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 from pathlib import Path
@@ -51,8 +50,6 @@ def column(result, name):
     return result["_summaries"][name]
 
 
-# --- whole file ---
-
 def test_reads_every_row(described):
     assert described["file"]["rows_read"] == 5
 
@@ -66,8 +63,6 @@ def test_keeps_column_names_exactly_and_in_order(described):
 def test_reports_column_count(described):
     assert described["file"]["column_count"] == 5
 
-
-# --- blank fields and "NA" ---
 
 def test_blank_fields_are_counted(described):
     assert column(described, "category").empty_count == 1
@@ -86,8 +81,6 @@ def test_the_word_na_survives_as_a_value(described):
     assert "NA" in values
     assert values["NA"] == 1
 
-
-# --- value counts ---
 
 def test_counts_how_often_each_value_appears(described):
     assert dict(column(described, "category").value_counts) == {"red": 3, "blue": 1}
@@ -113,8 +106,6 @@ def test_blank_rows_are_not_counted_as_a_value(described):
     assert "" not in column(described, "category").value_counts
 
 
-# --- values_tracked ceiling ---
-
 def test_stops_tracking_new_values_at_the_ceiling(example_csv):
     """Case: values_tracked=2 on a five-value column."""
     result = describe_csv(example_csv, values_tracked=2)
@@ -138,8 +129,6 @@ def test_known_values_keep_counting_after_the_ceiling(tmp_path):
 def test_a_column_under_the_ceiling_is_not_flagged(described):
     assert column(described, "category").stopped_tracking_new_values is False
 
-
-# --- numbers ---
 
 def test_measures_the_values_that_are_numbers(described):
     amount = column(described, "amount")
@@ -176,8 +165,6 @@ def test_words_that_look_like_numbers_are_not_counted_as_numbers(tmp_path, word)
     assert value.smallest_number is None
 
 
-# --- value lengths ---
-
 def test_measures_shortest_and_longest_value(described):
     name = column(described, "name")
     assert name.shortest_value_length == 4   # "echo"
@@ -193,8 +180,6 @@ def test_an_all_blank_column_has_no_lengths(tmp_path):
     assert blank.shortest_value_length is None
     assert blank.distinct_count == 0
 
-
-# --- preview and full scan ---
 
 def test_preview_stops_after_the_requested_rows(example_csv):
     result = describe_csv(example_csv, preview_rows=2)
@@ -221,16 +206,12 @@ def test_preview_says_it_is_a_preview(example_csv):
     assert "preview" in result["file"]["scope"]
 
 
-# --- batch size ---
-
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 5, 1000])
 def test_batch_size_does_not_change_the_results(example_csv, batch_size):
     baseline = describe_csv(example_csv, batch_size=1000)["columns"]
     result = describe_csv(example_csv, batch_size=batch_size)["columns"]
     assert result == baseline
 
-
-# --- ColumnSummary alone ---
 
 def test_column_summary_can_be_used_directly():
     import pandas
@@ -243,8 +224,6 @@ def test_column_summary_can_be_used_directly():
     assert summary.filled_in_count == 3
     assert summary.most_common(1) == [("a", 2)]
 
-
-# --- share_covered_by ---
 
 def test_share_covered_by_measures_how_much_a_list_explains(tmp_path):
     """Ten rows, one value in six of them: the top value covers 60%."""
@@ -271,8 +250,6 @@ def test_coverage_is_zero_for_an_empty_column(tmp_path):
     summary = describe_csv(csv_path)["_summaries"]["a"]
     assert summary.share_covered_by([]) == 0.0
 
-
-# --- empty and constant columns ---
 
 def test_an_all_blank_column_is_reported_as_empty(tmp_path):
     csv_path = tmp_path / "blank.csv"
@@ -336,8 +313,6 @@ def test_a_mostly_empty_column_is_neither_empty_nor_constant(described):
     assert summary.holds_one_value is False
     assert summary.single_value_share == 0.2
 
-
-# --- compressed files ---
 
 import bz2 as _bz2      # noqa: E402
 import gzip as _gzip    # noqa: E402

@@ -1,21 +1,9 @@
-"""parbake/reporting.py - printed text: one file's report, the directory index, number formats
+"""parbake_v2/reporting.py - printed text: one file's report and number formats
 
-print_report(): the report for one CSV, on stdout.
-build_index(): the text of DIRECTORY_DOCUMENTATION.txt.
-
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
-import datetime
-
-from settings import (
-    CROISSANT_SUBDIRECTORY,
-    DEFAULT_VALUES_SHOWN,
-    MARKDOWN_SUBDIRECTORY,
-    MINIMUM_LISTING_COVERAGE,
-    SINGLE_VALUE_THRESHOLD,
-    TEXT_SUBDIRECTORY,
-)
+from settings import DEFAULT_VALUES_SHOWN, MINIMUM_LISTING_COVERAGE, SINGLE_VALUE_THRESHOLD
 
 BYTE_UNITS = ("B", "KB", "MB", "GB", "TB")
 
@@ -60,8 +48,6 @@ def truncate_start(text, limit):
     text = str(text)
     return text if len(text) <= limit else "..." + text[-(limit - 3):]
 
-
-# --- one file's report ---
 
 def print_header(header):
     """Print a header line and an underline."""
@@ -164,8 +150,7 @@ def print_numbers(summaries, width):
 
 
 def print_value_lists(summaries, values_shown):
-    """Print the commonest values per column.
-    A list covering under MINIMUM_LISTING_COVERAGE of rows is replaced by one line."""
+    """Print the commonest values per column; one line instead where they cover too few rows."""
     print(f"\n  most common values (up to {values_shown} per column)")
     suppressed = []
     for summary in summaries:
@@ -211,73 +196,3 @@ def print_report(result, values_shown=DEFAULT_VALUES_SHOWN):
     print_quiet_columns(summaries)
     print_numbers(summaries, width)
     print_value_lists(summaries, values_shown)
-
-
-# --- the directory index ---
-
-def index_entry(outcome):
-    """Return one CSV's lines for DIRECTORY_DOCUMENTATION.txt."""
-    lines = [f"  {outcome['file'].name}  ({describe_bytes(outcome['file'].stat().st_size)})"]
-    if not outcome["ok"]:
-        lines.append(f"      COULD NOT READ: {outcome['problem']}")
-        lines.append(f"      details in {outcome['report_path'].name}")
-        return lines
-
-    if outcome.get("skipped"):
-        lines.append(f"      SKIPPED: already documented. {outcome['rows_read']:,} rows, "
-                     f"{outcome['column_count']} columns, from the previous run "
-                     f"({outcome['scope']})")
-    else:
-        lines.append(f"      {outcome['rows_read']:,} rows read, "
-                     f"{outcome['column_count']} columns, {outcome['seconds']}s, "
-                     f"{outcome['scope']}")
-
-    if outcome["columns_to_check"]:
-        lines.append(f"      check before sharing: {', '.join(outcome['columns_to_check'])}")
-    elif outcome.get("check_results_unknown"):
-        # Silence would read as "nothing to check".
-        lines.append("      check before sharing: NOT KNOWN; the previous run did not "
-                     "record it. Rerun this file without --skip-existing to find out.")
-    if outcome["empty_columns"]:
-        lines.append(f"      empty in every row ({len(outcome['empty_columns'])}): "
-                     f"{', '.join(outcome['empty_columns'])}")
-    if outcome["constant_columns"]:
-        lines.append(f"      one value covers {SINGLE_VALUE_THRESHOLD:.0%}+ of rows "
-                     f"({len(outcome['constant_columns'])}): "
-                     f"{', '.join(outcome['constant_columns'])}")
-
-    lines.append(f"      described in {TEXT_SUBDIRECTORY}/{outcome['report_path'].name}")
-    if outcome.get("croissant_path"):
-        lines.append(f"      par-baked croissant: {CROISSANT_SUBDIRECTORY}/"
-                     f"{outcome['croissant_path'].name}, NOT REVIEWED, fails validation "
-                     "on purpose")
-        if outcome.get("markdown_path"):
-            lines.append(f"      rendered as: {MARKDOWN_SUBDIRECTORY}/"
-                         f"{outcome['markdown_path'].name}")
-    if outcome.get("croissant_problem"):
-        lines.append(f"      croissant NOT written: {outcome['croissant_problem']}")
-    return lines
-
-
-def build_index(directory_to_scan, results, other_files, settings):
-    """Return the text of DIRECTORY_DOCUMENTATION.txt."""
-    scanned_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-    lines = [
-        "# DIRECTORY DOCUMENTATION",
-        "",
-        f"Directory scanned: {directory_to_scan}",
-        f"Scanned at:        {scanned_at}",
-        f"Read:              {settings['scope_description']}",
-        "",
-        f"# CSV files ({len(results)})",
-    ]
-    for outcome in results:
-        lines += [""] + index_entry(outcome)
-    if not results:
-        lines += ["", "  (none)"]
-
-    lines += ["", f"# Other files, not examined ({len(other_files)})", ""]
-    lines += [f"  {other.name}  ({describe_bytes(other.stat().st_size)})"
-              for other in other_files] or ["  (none)"]
-    lines.append("")
-    return "\n".join(lines)

@@ -1,8 +1,6 @@
-"""parbake/tests/test_argument_files.py - tests for flags read from an @ file (arguments.py)
+"""parbake_v2/tests/test_argument_files.py - tests for flags read from an @ file (arguments.py)
 
-Run: pytest tests/test_argument_files.py
-
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 from arguments import make_parser as make_argument_parser

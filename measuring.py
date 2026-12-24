@@ -1,9 +1,8 @@
-"""parbake/measuring.py - per-column measurements, accumulated batch by batch
+"""parbake_v2/measuring.py - per-column measurements, accumulated batch by batch
 
-ColumnSummary: one column's counts, lengths, tracked values and number range.
 Only the tracked-value table grows, up to values_tracked entries.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import numpy
@@ -14,6 +13,7 @@ from settings import (
     DEFAULT_VALUES_TRACKED,
     NULL_LIKE_TEXT,
     SINGLE_VALUE_THRESHOLD,
+    TRUE_FALSE_TEXT,
 )
 
 # Saved whole by checkpoints: a resumed read continues the same totals.
@@ -21,25 +21,14 @@ STATE_FIELDS = (
     "rows_seen", "empty_count", "null_like_text_count", "value_counts",
     "stopped_tracking_new_values", "shortest_value_length", "longest_value_length",
     "number_count", "not_a_number_count", "smallest_number", "largest_number",
+    "whole_number_count", "true_false_count", "date_count", "date_time_count",
+    "earliest_date", "latest_date",
 )
 
 
 def is_all_empty(rows_seen, empty_count):
     """Return whether every row seen is empty."""
     return rows_seen > 0 and empty_count == rows_seen
-
-
-def holds_one_value(rows_seen, commonest_count):
-    """Return whether one value covers at least SINGLE_VALUE_THRESHOLD of all rows."""
-    return rows_seen > 0 and commonest_count / rows_seen >= SINGLE_VALUE_THRESHOLD
-
-
-def quiet_columns(columns):
-    """Return (empty, constant) column names from as_dict() measurements by name."""
-    empty = [name for name, column in columns.items() if column["is_all_empty"]]
-    constant = [name for name, column in columns.items()
-                if column["holds_one_value"] and not column["is_all_empty"]]
-    return empty, constant
 
 
 def widen(low, high, new_low, new_high):
@@ -71,6 +60,13 @@ class ColumnSummary:
         self.not_a_number_count = 0
         self.smallest_number = None
         self.largest_number = None
+        self.whole_number_count = 0
+        self.true_false_count = 0
+        self.date_count = 0
+        self.date_time_count = 0
+        # ISO 8601 in UTC, so text order is time order.
+        self.earliest_date = None
+        self.latest_date = None
 
     def add_batch(self, values):
         """Add one batch of text values to the measurements."""
@@ -81,7 +77,9 @@ class ColumnSummary:
         if filled_in.empty:
             return
 
-        self.null_like_text_count += int(filled_in.str.lower().isin(NULL_LIKE_TEXT).sum())
+        lowered = filled_in.str.lower()
+        self.null_like_text_count += int(lowered.isin(NULL_LIKE_TEXT).sum())
+        self.true_false_count += int(lowered.isin(TRUE_FALSE_TEXT).sum())
 
         lengths = filled_in.str.len()
         self.shortest_value_length, self.longest_value_length = widen(
@@ -98,13 +96,33 @@ class ColumnSummary:
 
         # to_numeric reads "nan" and "inf" as floats; isfinite drops them.
         as_numbers = pandas.to_numeric(filled_in, errors="coerce")
-        numbers = as_numbers[numpy.isfinite(as_numbers)]
+        is_number = numpy.isfinite(as_numbers)
+        numbers = as_numbers[is_number]
         self.number_count += len(numbers)
+        # "4.0" and "1e3" are numbers but not whole.
+        self.whole_number_count += int(
+            filled_in[is_number].str.lstrip("+-").str.isdigit().sum())
+        self.count_dates(filled_in[~is_number])
         self.not_a_number_count += len(filled_in) - len(numbers)
         if not numbers.empty:
             self.smallest_number, self.largest_number = widen(
                 self.smallest_number, self.largest_number,
                 float(numbers.min()), float(numbers.max()))
+
+    def count_dates(self, text):
+        """Count ISO 8601 dates and date-times among non-numbers, by pandas' strict parse."""
+        dashed = text[text.str.contains("-", regex=False)]
+        if dashed.empty:
+            return
+        parsed = pandas.to_datetime(dashed, format="ISO8601", errors="coerce", utc=True)
+        is_date = parsed.notna()
+        has_time = dashed.str.contains(":", regex=False)
+        if is_date.any():
+            self.earliest_date, self.latest_date = widen(
+                self.earliest_date, self.latest_date,
+                parsed.min().isoformat(), parsed.max().isoformat())
+        self.date_count += int((is_date & ~has_time).sum())
+        self.date_time_count += int((is_date & has_time).sum())
 
     @property
     def filled_in_count(self):
@@ -183,6 +201,12 @@ class ColumnSummary:
             "is_all_empty": self.is_all_empty,
             "holds_one_value": self.holds_one_value,
             "single_value_share": round(self.single_value_share, 4),
+            "whole_number_count": self.whole_number_count,
+            "true_false_count": self.true_false_count,
+            "date_count": self.date_count,
+            "date_time_count": self.date_time_count,
+            "earliest_date": self.earliest_date,
+            "latest_date": self.latest_date,
         }
         if self.number_count:
             summary["smallest_number"] = self.smallest_number

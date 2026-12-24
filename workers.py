@@ -1,4 +1,4 @@
-"""parbake/workers.py - one worker process per file, progress drawn by the parent
+"""parbake_v2/workers.py - one worker process per file, progress drawn by the parent
 
 Workers put messages on a queue; the parent applies them to the display.
 Message: (kind, name, payload, seconds)
@@ -9,7 +9,7 @@ Message: (kind, name, payload, seconds)
     finished   payload: dict of ProgressDisplay.update() fields
 Standard library only: workers importing this do not load pandas.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import multiprocessing
@@ -23,8 +23,7 @@ from settings import DEFAULT_WORKER_LIMIT, POLL_SECONDS
 
 
 def worker_count(requested, file_count):
-    """Return the worker count: requested or default, capped at file_count.
-    Warn on stderr when a requested count is more than the CPUs."""
+    """Return the worker count: requested or default, capped at file_count; warn if over the CPUs."""
     cpus = os.cpu_count() or 1
     if requested is None:
         requested = min(DEFAULT_WORKER_LIMIT, cpus)
@@ -80,23 +79,19 @@ def drain(messages, display):
             return
 
 
-def run_pool(work, jobs, workers, display, on_done=None):
-    """Run work(job, messages) for each job; return the futures in job order.
-    on_done(job, future) runs in the parent after each job's messages are drawn."""
+def run_pool(work, jobs, workers, display):
+    """Run work(job, messages) for each job; return the futures in job order."""
     context = pool_context()
     with context.Manager() as manager:
         messages = manager.Queue()
         with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
             futures = [pool.submit(work, job, messages) for job in jobs]
-            pending = dict(zip(futures, jobs))
+            pending = set(futures)
             while pending:
-                finished = [future for future in pending if future.done()]
+                finished = {future for future in pending if future.done()}
                 # Drain after collecting: a late message would reopen a finished job.
                 drain(messages, display)
-                for future in finished:
-                    job = pending.pop(future)
-                    if on_done is not None:
-                        on_done(job, future)
+                pending -= finished
                 display.draw()
                 time.sleep(POLL_SECONDS)
     return futures

@@ -1,17 +1,16 @@
-"""parbake/settings.py - tunable constants
+"""parbake_v2/settings.py - tunable constants
 
-NOTES.md: how the measured values were chosen.
 Every module imports this first, so it holds the Python version check.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import sys
 
 # Here so the message comes before anything fails confusingly.
-if sys.version_info < (3, 8):
+if sys.version_info < (3, 10):
     raise SystemExit(
-        "parbake needs Python 3.8 or newer; this is "
+        "parbake needs Python 3.10 or newer; this is "
         f"{sys.version_info.major}.{sys.version_info.minor}.\n"
         "On a cluster there is usually a newer one: try\n"
         "    module avail python\n"
@@ -19,7 +18,14 @@ if sys.version_info < (3, 8):
     )
 
 
-# --- which files are read ---
+# Recorded in every output (CORE-14); match pyproject.toml.
+PROGRAM_NAME = "parbake_v2"
+PROGRAM_VERSION = "2.0.0b3"
+GENERATED_BY = f"{PROGRAM_NAME} {PROGRAM_VERSION}"
+
+# The card format every card is written in; any format a plugin claims is read.
+CARD_FORMAT = "croissant"
+
 
 # What pandas decompresses from the name. Not zip: picking an archive member is a judgement.
 COMPRESSION_SUFFIXES = (".gz", ".bz2", ".xz")
@@ -37,8 +43,6 @@ LITERAL_READ_SETTINGS = {
 }
 
 
-# --- how much is read at a time ---
-
 # Cells, not rows: memory is rows times columns.
 CELL_BUDGET_PER_BATCH = 1_000_000
 MINIMUM_BATCH_ROWS = 2_000
@@ -50,10 +54,11 @@ DEFAULT_PREVIEW_ROWS = 1000
 EXACT_ROW_COUNT_LIMIT = 8 << 20
 
 
-# --- what is measured ---
-
 # Counted apart from blanks, compared without case.
 NULL_LIKE_TEXT = frozenset({"na", "n/a", "null", "nan", "none"})
+
+# Compared without case. 0 and 1 count as numbers, not here.
+TRUE_FALSE_TEXT = frozenset({"true", "false", "t", "f", "yes", "no", "y", "n"})
 
 # Distinct values tracked per column. Past it the distinct count is a floor.
 DEFAULT_VALUES_TRACKED = 1000
@@ -63,52 +68,48 @@ DEFAULT_VALUES_TRACKED = 1000
 SINGLE_VALUE_THRESHOLD = 0.99
 
 
-# --- what is shown ---
-
 DEFAULT_VALUES_SHOWN = 10
 
 # A value list covering less than this share of rows is not printed.
 MINIMUM_LISTING_COVERAGE = 0.10
 
 
-# --- un-anonymised data ---
-
-# Matched case-insensitively anywhere in a column name.
-# FIXME: "name" also flags MACHINE_NAME and QUEUE_NAME.
-COLUMN_NAMES_TO_WATCH = (
+# Matched against whole name parts. Not "name": MACHINE_NAME is not a person.
+COLUMN_NAMES_TO_WATCH = frozenset({
     "user", "username", "login", "uid", "owner", "submitter",
-    "email", "mail", "name", "project", "account", "person",
-)
+    "email", "mail", "project", "account", "person",
+})
 
 # Values peeked at per batch when asking whether a column holds paths.
 PATH_PROBE_VALUES = 1000
 
 
-# --- checkpoints ---
+# As in USERNAME_GENID: an anonymised stand-in.
+ANONYMISED_NAME_PART = "genid"
+
+# A likely decoding table: at most this many values, each in this many rows.
+ENUMERATION_MAX_VALUES = 50
+ENUMERATION_ROWS_PER_VALUE = 10
+# Names that say "code" allow more: Polaris EXIT_STATUS has 101 values in a year.
+CODED_NAME_PARTS = frozenset({"code", "status", "state", "type", "category", "severity",
+                              "priority"})
+CODED_MAX_VALUES = 256
+
+# Common "no value" numbers; hinted when one is a column's extreme.
+SENTINEL_NUMBERS = frozenset({-1, -9, -99, -999, -9999, 9999, 99999, 999999})
+
 
 CHECKPOINT_EVERY_ROWS = 1_000_000
 CHECKPOINT_DIRECTORY_NAME = ".parbake_checkpoints"
 
-
-# --- running in parallel ---
 
 DEFAULT_WORKER_LIMIT = 8
 POLL_SECONDS = 0.05
 STAGING_PREFIX = "parbake_staging_"
 
 
-# --- output ---
-
 DEFAULT_OUTPUT_DIRECTORY = "parbake_output"
-INDEX_FILENAME = "DIRECTORY_DOCUMENTATION.txt"
-CROISSANT_SUBDIRECTORY = "parbaked_croissants"     # .parbaked.json
-MARKDOWN_SUBDIRECTORY = "parbaked_markdown"        # .parbaked.md
-TEXT_SUBDIRECTORY = "parbaked_txt"                 # .txt reports
-ENRICH_SUBDIRECTORY = "enrich"                     # AIDRIN configs + results, per CSV stem
-OUTPUT_SUBDIRECTORIES = (CROISSANT_SUBDIRECTORY, MARKDOWN_SUBDIRECTORY, TEXT_SUBDIRECTORY)
 
-
-# --- enrich (AIDRIN) ---
 
 # Per batch-group subprocess: AIDRIN's own docs call the heavy governance
 # metrics slow; a hung metric should cost one group's results, not the run.

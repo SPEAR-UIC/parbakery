@@ -1,15 +1,17 @@
-"""parbake/identifiers.py - check for un-anonymised data during the normal read
+"""parbake_v2/identifiers.py - check for un-anonymised data during the normal read
 
 An ALCF username contains letters; an anonymised id is all digits.
 Checked: columns whose name suggests an identity, or whose values look like paths.
 Says where to look; never says a file is safe to share.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
+
+import re
 
 from settings import COLUMN_NAMES_TO_WATCH, PATH_PROBE_VALUES
 
-# Verdict text is stored in Croissants and matched by names_worth_checking.
+# Verdict text is stored in cards and matched by names_worth_checking.
 HOLDS_PATHS = "holds paths -- a path can carry a username inside it"
 ALL_DIGITS = "all digits -- consistent with an anonymised id"
 HAS_LETTERS = "contains letters -- NOT consistent with an anonymised id"
@@ -21,10 +23,14 @@ def names_worth_checking(columns_of_concern):
             if "NOT consistent" in entry["verdict"] or "path" in entry["verdict"]]
 
 
+def name_parts(name):
+    """Return the column name's parts, lower case, split at _ and -."""
+    return re.split(r"[_-]", name.lower())
+
+
 def watched_words(column_name):
-    """Return the COLUMN_NAMES_TO_WATCH words found in the column name."""
-    lowered = column_name.lower()
-    return [word for word in COLUMN_NAMES_TO_WATCH if word in lowered]
+    """Return the COLUMN_NAMES_TO_WATCH words that are whole parts of the column name."""
+    return sorted(COLUMN_NAMES_TO_WATCH.intersection(name_parts(column_name)))
 
 
 def looks_like_paths(values):

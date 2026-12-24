@@ -1,11 +1,8 @@
-"""parbake/checkpoints.py - saved progress, so a killed read resumes instead of starting over
+"""parbake_v2/checkpoints.py - saved progress, so a killed read resumes instead of starting over
 
 One accumulator, continued, never merged: a resumed read measures what a straight one would.
-Used only when format, source size and mtime, and measuring settings all match.
-Size and mtime, not a hash: hashing 500 GB costs more than resuming saves.
-Batch size is not fingerprinted: it cannot change a measurement.
 
-Authors: Melanie Cornelius, Claude Opus 4.8, Claude Opus 5.5
+Authors: Melanie Cornelius
 """
 
 import json
@@ -17,23 +14,27 @@ from measuring import ColumnSummary
 from settings import CHECKPOINT_EVERY_ROWS
 
 # Bump when the saved shape changes, so old checkpoints are ignored.
-CHECKPOINT_FORMAT = 1
+# 2: whole-number, true/false and date counts. 3: mtime in nanoseconds. 4: date range.
+CHECKPOINT_FORMAT = 4
 SUFFIX = ".checkpoint.json"
 WRITING_SUFFIX = SUFFIX + ".writing"
 
 
 def fingerprint_source(path):
     """Return the source's resolved path, size and mtime."""
+    # Not a hash: hashing 500 GB costs more than resuming saves.
     stat = Path(path).stat()
     return {
         "path": str(Path(path).resolve()),
         "size_in_bytes": stat.st_size,
-        "modified_at": int(stat.st_mtime),
+        # Nanoseconds: whole seconds missed a same-size rewrite within the second.
+        "modified_at": stat.st_mtime_ns,
     }
 
 
 def fingerprint_settings(separator, values_tracked, preview_rows):
     """Return the settings that change what is measured."""
+    # Not batch size: it cannot change a measurement.
     return {"separator": separator, "values_tracked": values_tracked,
             "preview_rows": preview_rows}
 
@@ -105,8 +106,7 @@ class CheckpointStore:
 
     @staticmethod
     def rebuild(document, column_names, values_tracked):
-        """Return (rows_done, summaries, identifier_state) from a loaded checkpoint.
-        A column missing from it starts fresh."""
+        """Return (rows_done, summaries, identifier_state); a column not saved starts fresh."""
         saved = document.get("columns", {})
         summaries = {
             name: (ColumnSummary.from_state(name, position, saved[name], values_tracked)
